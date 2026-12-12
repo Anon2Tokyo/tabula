@@ -74,10 +74,18 @@ export interface TabulaCanvasEdge {
   label?: string;
 }
 
+export interface TabulaBookmark {
+  id: string;
+  url: string;
+  title: string;
+  createdAt: string;
+}
+
 export interface TabulaDocumentMeta {
   workspace: string;
   version: number;
   updatedAt: string;
+  bookmarks?: TabulaBookmark[];
 }
 
 export interface TabulaCanvasDocument {

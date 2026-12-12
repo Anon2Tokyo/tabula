@@ -574,6 +574,7 @@ export async function createTabulaRuntime(options?: {
         workspace_name: z.string().optional(),
         nodes: z.array(z.any()),
         edges: z.array(z.any()),
+        bookmarks: z.array(z.any()).optional(),
         selected_node_ids: z.array(z.string()).optional(),
       },
       _meta: APP_ONLY_META,
@@ -586,6 +587,7 @@ export async function createTabulaRuntime(options?: {
       const saved: TabulaCanvasDocument = store.save(clean, {
         nodes: args.nodes as TabulaCanvasNode[],
         edges: args.edges as TabulaCanvasEdge[],
+        bookmarks: args.bookmarks as NonNullable<TabulaCanvasDocument['tabula']>['bookmarks'],
       });
       return {
         content: [{ type: 'text', text: `Saved ${clean} v${saved.tabula?.version}` }],

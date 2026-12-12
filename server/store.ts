@@ -141,6 +141,7 @@ export class CanvasStore {
             workspace: clean,
             version: parsed.tabula?.version ?? 1,
             updatedAt: parsed.tabula?.updatedAt ?? new Date().toISOString(),
+            bookmarks: Array.isArray(parsed.tabula?.bookmarks) ? parsed.tabula.bookmarks : [],
           },
         };
       } catch {
@@ -169,7 +170,9 @@ export class CanvasStore {
 
   public save(
     workspace: string | undefined,
-    next: Pick<TabulaCanvasDocument, 'nodes' | 'edges'>,
+    next: Pick<TabulaCanvasDocument, 'nodes' | 'edges'> & {
+      bookmarks?: NonNullable<TabulaCanvasDocument['tabula']>['bookmarks'];
+    },
   ): TabulaCanvasDocument {
     const clean = sanitizeWorkspaceName(workspace ?? this.activeWorkspace);
     const prev = this.load(clean);
@@ -180,6 +183,7 @@ export class CanvasStore {
         workspace: clean,
         version: (prev.tabula?.version ?? 0) + 1,
         updatedAt: new Date().toISOString(),
+        bookmarks: next.bookmarks ?? prev.tabula?.bookmarks ?? [],
       },
     };
     this.persist(clean, updated, true);

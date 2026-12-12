@@ -15,21 +15,32 @@ import {
 } from '@xyflow/react';
 import { useApp, useHostStyles } from '@modelcontextprotocol/ext-apps/react';
 import {
+  Bookmark,
+  BookOpen,
   Code2,
+  Copy,
+  ExternalLink,
   Globe,
   LayoutGrid,
   MessageSquarePlus,
+  Minimize2,
+  Search,
   Send,
   Sparkles,
   StickyNote,
+  Trash2,
 } from 'lucide-react';
+import { marked } from 'marked';
 import { z } from 'zod';
 import type {
   CanvasSnapshotPayload,
   ExtractedPage,
+  LinkCanvasNode,
+  TabulaBookmark,
   TabulaCanvasDocument,
   TabulaCanvasNode,
 } from '../../shared/canvas-types.js';
+import { resolveUrlOrSearch } from '../../shared/url-utils.js';
 import {
   documentToFlow,
   flowToDocument,
@@ -46,7 +57,11 @@ const NODE_TYPES: NodeTypes = {
   coderef: CodeRefNode,
 };
 
-type AddModalKind = 'webpage' | 'note' | 'coderef' | null;
+type AddModalKind = 'note' | 'coderef' | null;
+type OmniBarState =
+  | { mode: 'new' }
+  | { mode: 'replace'; nodeId: string }
+  | null;
 
 function toFileUri(filePath: string): string {
   if (filePath.startsWith('file://')) return filePath;
@@ -54,12 +69,31 @@ function toFileUri(filePath: string): string {
   return normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
 }
 
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
 export const App: React.FC = () => {
   const [workspace, setWorkspace] = useState('default');
   const [workspaces, setWorkspaces] = useState<string[]>(['default']);
+  const [bookmarks, setBookmarks] = useState<TabulaBookmark[]>([]);
+  const [showBookmarks, setShowBookmarks] = useState(false);
   const [proxyOrigin, setProxyOrigin] = useState('');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<string | null>(null);
+
+  const [omniBar, setOmniBar] = useState<OmniBarState>(null);
+  const [omniValue, setOmniValue] = useState('');
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [focusUrlDraft, setFocusUrlDraft] = useState('');
+
   const [modalKind, setModalKind] = useState<AddModalKind>(null);
   const [modalInputA, setModalInputA] = useState('');
   const [modalInputB, setModalInputB] = useState('');
@@ -68,24 +102,29 @@ export const App: React.FC = () => {
   const [nodes, setNodes, onNodesChange] = useNodesState<TabulaFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
+  const hoveredNodeIdRef = useRef<string | null>(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
+  const bookmarksRef = useRef(bookmarks);
   const workspaceRef = useRef(workspace);
   const proxyOriginRef = useRef(proxyOrigin);
+  const focusedNodeIdRef = useRef(focusedNodeId);
 
   nodesRef.current = nodes;
   edgesRef.current = edges;
+  bookmarksRef.current = bookmarks;
   workspaceRef.current = workspace;
   proxyOriginRef.current = proxyOrigin;
+  focusedNodeIdRef.current = focusedNodeId;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    }, 2600);
   }, []);
 
   const applySnapshotRef = useRef<(snapshot: CanvasSnapshotPayload) => void>(() => {});
@@ -110,7 +149,11 @@ export const App: React.FC = () => {
   const canSendMessage = Boolean(hostCaps?.message);
 
   const scheduleSave = useCallback(
-    (nextNodes?: TabulaFlowNode[], nextEdges?: Edge[]) => {
+    (
+      nextNodes?: TabulaFlowNode[],
+      nextEdges?: Edge[],
+      nextBookmarks?: TabulaBookmark[],
+    ) => {
       if (!app) return;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
@@ -119,6 +162,7 @@ export const App: React.FC = () => {
       saveTimerRef.current = window.setTimeout(async () => {
         const currentNodes = nextNodes ?? nodesRef.current;
         const currentEdges = nextEdges ?? edgesRef.current;
+        const currentBookmarks = nextBookmarks ?? bookmarksRef.current;
         const doc = flowToDocument(currentNodes, currentEdges);
         const selectedNodeIds = currentNodes.filter((n) => n.selected).map((n) => n.id);
         try {
@@ -128,6 +172,7 @@ export const App: React.FC = () => {
               workspace_name: workspaceRef.current,
               nodes: doc.nodes,
               edges: doc.edges,
+              bookmarks: currentBookmarks,
               selected_node_ids: selectedNodeIds,
             },
           });
@@ -139,9 +184,71 @@ export const App: React.FC = () => {
         } catch {
           setSaveStatus('idle');
         }
-      }, 320);
+      }, 300);
     },
     [app],
+  );
+
+  const toggleBookmark = useCallback(
+    (url: string, title: string) => {
+      setBookmarks((prev) => {
+        const exists = prev.some((b) => b.url === url);
+        const next = exists
+          ? prev.filter((b) => b.url !== url)
+          : [
+              {
+                id: `bm-${Date.now().toString(36)}`,
+                url,
+                title: title || url,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ];
+        scheduleSave(nodesRef.current, edgesRef.current, next);
+        showToast(exists ? 'Removed bookmark' : `Bookmarked "${title || url}"`);
+        return next;
+      });
+    },
+    [scheduleSave, showToast],
+  );
+
+  const isBookmarked = useCallback(
+    (url: string) => bookmarks.some((b) => b.url === url),
+    [bookmarks],
+  );
+
+  const getActiveLinkNode = useCallback(
+    (explicitId?: string | null): LinkCanvasNode | null => {
+      const candidateId =
+        explicitId ??
+        focusedNodeIdRef.current ??
+        hoveredNodeIdRef.current ??
+        nodesRef.current.find((n) => n.selected)?.id;
+      if (!candidateId) return null;
+      const found = nodesRef.current.find((n) => n.id === candidateId);
+      if (found && found.data.canvasNode.type === 'link') {
+        return found.data.canvasNode;
+      }
+      return null;
+    },
+    [],
+  );
+
+  const copyNodeUrl = useCallback(
+    async (explicitId?: string | null) => {
+      const node = getActiveLinkNode(explicitId);
+      if (!node) {
+        showToast('Hover or select a webpage frame first');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(node.url);
+        showToast(`Copied URL: ${node.url}`);
+      } catch {
+        showToast(node.url);
+      }
+    },
+    [getActiveLinkNode, showToast],
   );
 
   const callbacks = useMemo<TabulaNodeCallbacks>(
@@ -167,6 +274,9 @@ export const App: React.FC = () => {
       onDeleteNode: (id) => {
         const nextNodes = nodesRef.current.filter((n) => n.id !== id);
         const nextEdges = edgesRef.current.filter((e) => e.source !== id && e.target !== id);
+        if (focusedNodeIdRef.current === id) {
+          setFocusedNodeId(null);
+        }
         setNodes(nextNodes);
         setEdges(nextEdges);
         scheduleSave(nextNodes, nextEdges);
@@ -235,7 +345,7 @@ export const App: React.FC = () => {
               return;
             }
           } catch {
-            // Non-Antigravity MCP App host returns -32601; fall back gracefully.
+            // Non-Antigravity host fallback.
           }
         }
         try {
@@ -245,8 +355,85 @@ export const App: React.FC = () => {
           showToast(`${file}${subpath || ''}`);
         }
       },
+      onFocusNode: (id) => {
+        setFocusedNodeId((curr) => (curr === id ? null : id));
+      },
+      onHoverNode: (id) => {
+        hoveredNodeIdRef.current = id;
+      },
+      onToggleBookmark: toggleBookmark,
+      isBookmarked,
     }),
-    [app, hostCaps?.openLinks, proxyOrigin, scheduleSave, setEdges, setNodes, showToast],
+    [
+      app,
+      hostCaps?.openLinks,
+      isBookmarked,
+      proxyOrigin,
+      scheduleSave,
+      setEdges,
+      setNodes,
+      showToast,
+      toggleBookmark,
+    ],
+  );
+
+  const spawnWebpageCard = useCallback(
+    (rawInput: string, customTitle?: string) => {
+      const resolved = resolveUrlOrSearch(rawInput);
+      const center = screenToFlowPosition({
+        x: window.innerWidth / 2,
+        y: window.innerHeight / 2,
+      });
+      const jitter = (nodesRef.current.length % 5) * 24;
+      const created: LinkCanvasNode = {
+        id: `web-${Date.now().toString(36)}`,
+        type: 'link',
+        url: resolved.url,
+        x: Math.round(center.x - 260 + jitter),
+        y: Math.round(center.y - 200 + jitter),
+        width: 560,
+        height: 440,
+        tabula: {
+          title: customTitle?.trim() || resolved.displayTitle,
+          mode: 'live',
+          frozen: false,
+        },
+      };
+
+      const flowNode: TabulaFlowNode = {
+        id: created.id,
+        type: 'webpage',
+        position: { x: created.x, y: created.y },
+        style: { width: created.width, height: created.height },
+        data: { canvasNode: created, callbacks },
+      };
+
+      const nextNodes = [...nodesRef.current, flowNode];
+      setNodes(nextNodes);
+      scheduleSave(nextNodes, edgesRef.current);
+      showToast(
+        resolved.isSearch ? `Searching: ${rawInput.trim()}` : `Opened ${resolved.displayTitle}`,
+      );
+    },
+    [callbacks, scheduleSave, screenToFlowPosition, setNodes, showToast],
+  );
+
+  const openNewOmniBar = useCallback(() => {
+    setOmniValue('');
+    setOmniBar({ mode: 'new' });
+  }, []);
+
+  const openReplaceOmniBar = useCallback(
+    (explicitId?: string | null) => {
+      const active = getActiveLinkNode(explicitId);
+      if (!active) {
+        openNewOmniBar();
+        return;
+      }
+      setOmniValue(active.url);
+      setOmniBar({ mode: 'replace', nodeId: active.id });
+    },
+    [getActiveLinkNode, openNewOmniBar],
   );
 
   const applyDocument = useCallback(
@@ -254,6 +441,9 @@ export const App: React.FC = () => {
       const originToUse = nextProxyOrigin ?? proxyOriginRef.current;
       const version = doc.tabula?.version ?? 1;
       lastVersionRef.current = Math.max(lastVersionRef.current, version);
+      if (Array.isArray(doc.tabula?.bookmarks)) {
+        setBookmarks(doc.tabula.bookmarks);
+      }
       const mapped = documentToFlow(doc, {
         ...callbacks,
         proxyOrigin: originToUse,
@@ -272,7 +462,6 @@ export const App: React.FC = () => {
     window.setTimeout(() => void fitView({ padding: 0.16, duration: 220 }), 60);
   };
 
-  // Update callbacks proxyOrigin inside existing nodes if proxyOrigin resolves later
   useEffect(() => {
     setNodes((prev) =>
       prev.map((n) => ({
@@ -282,7 +471,6 @@ export const App: React.FC = () => {
     );
   }, [callbacks, setNodes]);
 
-  // Initial load fallback if connected without tool result yet
   useEffect(() => {
     if (!app || !isConnected || proxyOrigin) return;
     void (async () => {
@@ -301,7 +489,7 @@ export const App: React.FC = () => {
     })();
   }, [app, isConnected, proxyOrigin]);
 
-  // Subscribe to local proxy SSE for instant Agent-driven canvas updates
+  // SSE subscription for real-time Agent updates
   useEffect(() => {
     if (!proxyOrigin) return;
     const url = new URL('/events', proxyOrigin);
@@ -323,18 +511,120 @@ export const App: React.FC = () => {
       }
     });
 
-    return () => {
-      source.close();
-    };
+    return () => source.close();
   }, [proxyOrigin, workspace, applyDocument]);
 
-  // Listen to postMessage from proxied iframes (Ctrl+Click / target=_blank spawns child node)
+  // Global CanvasBrowser-style keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const mod = ev.metaKey || ev.ctrlKey;
+      const key = ev.key.toLowerCase();
+
+      if (mod && key === 't') {
+        ev.preventDefault();
+        openNewOmniBar();
+        return;
+      }
+
+      if (mod && key === 'l') {
+        ev.preventDefault();
+        openReplaceOmniBar();
+        return;
+      }
+
+      if (mod && key === 'd') {
+        ev.preventDefault();
+        const active = getActiveLinkNode();
+        if (active) {
+          toggleBookmark(active.url, active.tabula?.title || active.url);
+        } else {
+          showToast('Hover or select a webpage frame to bookmark');
+        }
+        return;
+      }
+
+      if (mod && ev.shiftKey && key === 'c') {
+        ev.preventDefault();
+        void copyNodeUrl();
+        return;
+      }
+
+      if (key === 'escape') {
+        if (omniBar) {
+          setOmniBar(null);
+          return;
+        }
+        if (showBookmarks) {
+          setShowBookmarks(false);
+          return;
+        }
+        if (focusedNodeIdRef.current) {
+          setFocusedNodeId(null);
+          return;
+        }
+      }
+
+      if (ev.code === 'Space' && !isEditableElement(ev.target) && !omniBar && !modalKind) {
+        if (focusedNodeIdRef.current) {
+          ev.preventDefault();
+          setFocusedNodeId(null);
+          return;
+        }
+        const targetId =
+          hoveredNodeIdRef.current ??
+          nodesRef.current.find((n) => n.selected && n.data.canvasNode.type === 'link')?.id;
+        if (targetId) {
+          const targetNode = nodesRef.current.find((n) => n.id === targetId);
+          if (targetNode?.data.canvasNode.type === 'link') {
+            ev.preventDefault();
+            setFocusedNodeId(targetId);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    copyNodeUrl,
+    getActiveLinkNode,
+    modalKind,
+    omniBar,
+    openNewOmniBar,
+    openReplaceOmniBar,
+    showBookmarks,
+    showToast,
+    toggleBookmark,
+  ]);
+
+  // Listen to postMessage from proxied iframes (Option+Click / 0.5s Hold / Shortcuts)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = event.data as
-        | { type?: string; sourceNodeId?: string; url?: string; title?: string }
+        | {
+            type?: string;
+            action?: string;
+            sourceNodeId?: string;
+            url?: string;
+            title?: string;
+          }
         | undefined;
       if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'TABULA_SHORTCUT') {
+        if (msg.action === 'new-tab') openNewOmniBar();
+        else if (msg.action === 'replace-url') openReplaceOmniBar(msg.sourceNodeId);
+        else if (msg.action === 'bookmark') {
+          const active = getActiveLinkNode(msg.sourceNodeId);
+          if (active) toggleBookmark(active.url, active.tabula?.title || active.url);
+        } else if (msg.action === 'copy-url') {
+          void copyNodeUrl(msg.sourceNodeId);
+        } else if (msg.action === 'escape') {
+          setOmniBar(null);
+          setFocusedNodeId(null);
+        }
+        return;
+      }
 
       if (msg.type === 'TABULA_OPEN_CHILD_NODE' && msg.url && app) {
         void (async () => {
@@ -351,7 +641,7 @@ export const App: React.FC = () => {
             const sc = res.structuredContent as { document?: TabulaCanvasDocument } | undefined;
             if (sc?.document) {
               applyDocument(sc.document);
-              showToast(`Spawned linked card: ${msg.title || msg.url}`);
+              showToast(`Spawned frame: ${msg.title || msg.url}`);
             }
           } catch {
             showToast('Failed to open linked webpage card');
@@ -383,7 +673,67 @@ export const App: React.FC = () => {
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [app, applyDocument, setNodes, showToast]);
+  }, [
+    app,
+    applyDocument,
+    copyNodeUrl,
+    getActiveLinkNode,
+    openNewOmniBar,
+    openReplaceOmniBar,
+    setNodes,
+    showToast,
+    toggleBookmark,
+  ]);
+
+  const focusedFlowNode = useMemo(
+    () => (focusedNodeId ? nodes.find((n) => n.id === focusedNodeId) ?? null : null),
+    [focusedNodeId, nodes],
+  );
+  const focusedLinkNode =
+    focusedFlowNode?.data.canvasNode.type === 'link'
+      ? (focusedFlowNode.data.canvasNode as LinkCanvasNode)
+      : null;
+
+  useEffect(() => {
+    if (focusedLinkNode) {
+      setFocusUrlDraft(focusedLinkNode.url);
+    }
+  }, [focusedLinkNode?.id, focusedLinkNode?.url]);
+
+  const handleOmniSubmit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const raw = omniValue.trim();
+    if (!raw) {
+      setOmniBar(null);
+      return;
+    }
+
+    if (omniBar?.mode === 'replace') {
+      const resolved = resolveUrlOrSearch(raw);
+      callbacks.onUpdateNode(omniBar.nodeId, (prev) =>
+        prev.type === 'link'
+          ? {
+              ...prev,
+              url: resolved.url,
+              tabula: {
+                ...prev.tabula,
+                title: resolved.displayTitle,
+                markdown: undefined,
+                summary: undefined,
+              },
+            }
+          : prev,
+      );
+      showToast(
+        resolved.isSearch ? `Searching: ${raw}` : `Navigated to ${resolved.displayTitle}`,
+      );
+    } else {
+      spawnWebpageCard(raw);
+    }
+
+    setOmniBar(null);
+    setOmniValue('');
+  };
 
   const handleConnect = useCallback(
     (connection: Connection) => {
@@ -520,24 +870,7 @@ export const App: React.FC = () => {
     const offset = nodes.length * 36;
     let created: TabulaCanvasNode | null = null;
 
-    if (modalKind === 'webpage' && modalInputA.trim()) {
-      const raw = modalInputA.trim();
-      const url = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-      created = {
-        id: `web-${Date.now().toString(36)}`,
-        type: 'link',
-        url,
-        x: 100 + offset,
-        y: 80 + offset,
-        width: 520,
-        height: 400,
-        tabula: {
-          title: modalInputB.trim() || url,
-          mode: 'live',
-          frozen: false,
-        },
-      };
-    } else if (modalKind === 'note' && modalInputA.trim()) {
+    if (modalKind === 'note' && modalInputA.trim()) {
       created = {
         id: `note-${Date.now().toString(36)}`,
         type: 'text',
@@ -566,7 +899,7 @@ export const App: React.FC = () => {
     if (created) {
       const flowNode: TabulaFlowNode = {
         id: created.id,
-        type: created.type === 'link' ? 'webpage' : created.type === 'file' ? 'coderef' : 'note',
+        type: created.type === 'file' ? 'coderef' : 'note',
         position: { x: created.x, y: created.y },
         style: { width: created.width, height: created.height },
         data: { canvasNode: created, callbacks },
@@ -582,6 +915,19 @@ export const App: React.FC = () => {
   };
 
   const selectedCount = nodes.filter((n) => n.selected).length;
+  const filteredBookmarks = useMemo(() => {
+    const q = omniValue.trim().toLowerCase();
+    if (!q) return bookmarks.slice(0, 6);
+    return bookmarks
+      .filter((b) => b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [bookmarks, omniValue]);
+
+  const focusedReaderHtml = useMemo(() => {
+    if (!focusedLinkNode) return '';
+    const md = focusedLinkNode.tabula?.markdown || focusedLinkNode.tabula?.summary || '';
+    return md ? (marked.parse(md, { async: false }) as string) : '';
+  }, [focusedLinkNode]);
 
   return (
     <div className="tabula-shell">
@@ -607,11 +953,12 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            className="tabula-btn"
-            onClick={() => setModalKind('webpage')}
+            className="tabula-btn tabula-btn-primary"
+            onClick={openNewOmniBar}
+            title="Open URL or search (Ctrl/⌘ + T)"
           >
-            <Globe size={13} />
-            + Web
+            <Search size={13} />
+            Open / Search
           </button>
 
           <button
@@ -630,6 +977,16 @@ export const App: React.FC = () => {
           >
             <Code2 size={13} />
             + Code
+          </button>
+
+          <button
+            type="button"
+            className="tabula-btn"
+            onClick={() => setShowBookmarks((v) => !v)}
+            title="Bookmarks (Ctrl/⌘ + D to add)"
+          >
+            <Bookmark size={13} />
+            Bookmarks ({bookmarks.length})
           </button>
 
           <button
@@ -671,7 +1028,7 @@ export const App: React.FC = () => {
           )}
 
           <span className="tabula-badge">
-            {nodes.length} nodes · {saveStatus === 'saving' ? 'Saving...' : 'Synced'}
+            {nodes.length} frames · {saveStatus === 'saving' ? 'Saving...' : 'Synced'}
           </span>
         </div>
       </div>
@@ -711,6 +1068,274 @@ export const App: React.FC = () => {
           <MiniMap pannable zoomable />
         </ReactFlow>
 
+        {!focusedLinkNode && (
+          <div className="tabula-shortcut-bar">
+            <span>
+              <span className="tabula-kbd">⌘T</span>Open/Search
+            </span>
+            <span>
+              <span className="tabula-kbd">⌘L</span>Replace URL
+            </span>
+            <span>
+              <span className="tabula-kbd">⌘D</span>Bookmark
+            </span>
+            <span>
+              <span className="tabula-kbd">⇧⌘C</span>Copy URL
+            </span>
+            <span>
+              <span className="tabula-kbd">Hover+Space</span>Focus
+            </span>
+            <span>
+              <span className="tabula-kbd">Alt+Click / Hold 0.5s</span>New Frame
+            </span>
+          </div>
+        )}
+
+        {showBookmarks && (
+          <div className="tabula-bookmarks-popover">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 6,
+                padding: '0 4px',
+              }}
+            >
+              <strong style={{ fontSize: 12 }}>Bookmarks</strong>
+              <span style={{ fontSize: 11, color: 'var(--tabula-text-muted)' }}>
+                ⌘D on any frame
+              </span>
+            </div>
+            {bookmarks.length === 0 ? (
+              <div style={{ padding: 10, color: 'var(--tabula-text-muted)', fontSize: 12 }}>
+                No bookmarks yet. Press Ctrl/⌘+D while hovering a webpage frame.
+              </div>
+            ) : (
+              bookmarks.map((bm) => (
+                <div
+                  key={bm.id}
+                  style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                >
+                  <button
+                    type="button"
+                    className="tabula-omnibar-item"
+                    onClick={() => {
+                      spawnWebpageCard(bm.url, bm.title);
+                      setShowBookmarks(false);
+                    }}
+                  >
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {bm.title}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tabula-icon-btn"
+                    title="Remove bookmark"
+                    onClick={() => toggleBookmark(bm.url, bm.title)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Focus Mode Overlay (Hover + Space) */}
+        {focusedLinkNode && (
+          <div className="tabula-focus-overlay">
+            <div className="tabula-focus-bar">
+              <Globe size={15} color="#60a5fa" />
+              <form
+                style={{ flex: 1, display: 'flex' }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const resolved = resolveUrlOrSearch(focusUrlDraft);
+                  setFocusUrlDraft(resolved.url);
+                  callbacks.onUpdateNode(focusedLinkNode.id, (prev) =>
+                    prev.type === 'link'
+                      ? {
+                          ...prev,
+                          url: resolved.url,
+                          tabula: {
+                            ...prev.tabula,
+                            title: resolved.displayTitle,
+                            markdown: undefined,
+                            summary: undefined,
+                          },
+                        }
+                      : prev,
+                  );
+                }}
+              >
+                <input
+                  className="tabula-input"
+                  style={{ flex: 1 }}
+                  value={focusUrlDraft}
+                  onChange={(e) => setFocusUrlDraft(e.target.value)}
+                  placeholder="Enter URL or search..."
+                />
+              </form>
+
+              <button
+                type="button"
+                className="tabula-btn"
+                onClick={() => {
+                  const nextMode =
+                    (focusedLinkNode.tabula?.mode ?? 'live') === 'live' ? 'reader' : 'live';
+                  callbacks.onUpdateNode(focusedLinkNode.id, (prev) => ({
+                    ...prev,
+                    tabula: { ...prev.tabula, mode: nextMode },
+                  }));
+                  if (nextMode === 'reader' && !focusedLinkNode.tabula?.markdown) {
+                    void callbacks.onExtractPage(focusedLinkNode.id, focusedLinkNode.url, false);
+                  }
+                }}
+              >
+                <BookOpen size={13} />
+                {(focusedLinkNode.tabula?.mode ?? 'live') === 'live' ? 'Reader' : 'Live'}
+              </button>
+
+              <button
+                type="button"
+                className="tabula-btn"
+                onClick={() =>
+                  toggleBookmark(
+                    focusedLinkNode.url,
+                    focusedLinkNode.tabula?.title || focusedLinkNode.url,
+                  )
+                }
+              >
+                <Bookmark
+                  size={13}
+                  fill={isBookmarked(focusedLinkNode.url) ? 'currentColor' : 'none'}
+                />
+              </button>
+
+              <button
+                type="button"
+                className="tabula-btn"
+                onClick={() => void copyNodeUrl(focusedLinkNode.id)}
+                title="Copy URL (⇧⌘C)"
+              >
+                <Copy size={13} />
+              </button>
+
+              <button
+                type="button"
+                className="tabula-btn"
+                onClick={() => callbacks.onOpenExternal(focusedLinkNode.url)}
+                title="Open in external browser"
+              >
+                <ExternalLink size={13} />
+              </button>
+
+              <button
+                type="button"
+                className="tabula-btn tabula-btn-primary"
+                onClick={() => setFocusedNodeId(null)}
+              >
+                <Minimize2 size={13} />
+                Exit Focus (Esc)
+              </button>
+            </div>
+
+            <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+              {(focusedLinkNode.tabula?.mode ?? 'live') === 'reader' ? (
+                <div
+                  className="tabula-reader"
+                  style={{ maxWidth: 820, margin: '0 auto', padding: '24px 28px' }}
+                  dangerouslySetInnerHTML={{
+                    __html:
+                      focusedReaderHtml ||
+                      '<p style="color:var(--tabula-text-muted)">Extracting page content...</p>',
+                  }}
+                />
+              ) : (
+                <iframe
+                  className="tabula-iframe"
+                  src={
+                    proxyOrigin
+                      ? `${proxyOrigin}/proxy?url=${encodeURIComponent(focusedLinkNode.url)}&nodeId=${encodeURIComponent(focusedLinkNode.id)}`
+                      : ''
+                  }
+                  title={focusedLinkNode.tabula?.title || focusedLinkNode.url}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Spotlight OmniBar (Ctrl/Cmd+T or Ctrl/Cmd+L) */}
+        {omniBar && (
+          <div className="tabula-omnibar-backdrop" onClick={() => setOmniBar(null)}>
+            <form
+              className="tabula-omnibar"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleOmniSubmit}
+            >
+              <div className="tabula-omnibar-input-row">
+                <Search size={16} color="#60a5fa" />
+                <input
+                  className="tabula-omnibar-input"
+                  value={omniValue}
+                  onChange={(e) => setOmniValue(e.target.value)}
+                  placeholder={
+                    omniBar.mode === 'replace'
+                      ? 'Replace frame URL or enter search terms...'
+                      : 'Enter URL (e.g. canvasbrowser.io) or search anything...'
+                  }
+                  autoFocus
+                />
+                <span className="tabula-badge">Enter</span>
+              </div>
+
+              {omniBar.mode === 'new' && filteredBookmarks.length > 0 && (
+                <div className="tabula-omnibar-list">
+                  {filteredBookmarks.map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      className="tabula-omnibar-item"
+                      onClick={() => {
+                        spawnWebpageCard(bm.url, bm.title);
+                        setOmniBar(null);
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <Bookmark size={12} color="#60a5fa" />
+                        {bm.title}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--tabula-text-muted)',
+                          maxWidth: 220,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {bm.url}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </form>
+          </div>
+        )}
+
         {error && (
           <div className="tabula-toast">
             MCP App bridge error: {error.message}
@@ -727,11 +1352,7 @@ export const App: React.FC = () => {
               onSubmit={handleModalSubmit}
             >
               <strong style={{ fontSize: 14 }}>
-                {modalKind === 'webpage'
-                  ? 'Add Webpage Card'
-                  : modalKind === 'note'
-                    ? 'Add Markdown Note'
-                    : 'Add Code Reference'}
+                {modalKind === 'note' ? 'Add Markdown Note' : 'Add Code Reference'}
               </strong>
 
               {modalKind === 'note' ? (
@@ -746,11 +1367,7 @@ export const App: React.FC = () => {
               ) : (
                 <input
                   className="tabula-input"
-                  placeholder={
-                    modalKind === 'webpage'
-                      ? 'https://kafka.apache.org/documentation/'
-                      : 'e:/soyo-github/tabula/server/proxy.ts'
-                  }
+                  placeholder="e:/soyo-github/tabula/server/proxy.ts"
                   value={modalInputA}
                   onChange={(e) => setModalInputA(e.target.value)}
                   autoFocus

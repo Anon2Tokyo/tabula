@@ -12,6 +12,10 @@ export interface TabulaNodeCallbacks {
   onExtractPage: (id: string, url: string, forceRefresh?: boolean) => Promise<void>;
   onOpenExternal: (url: string) => void;
   onOpenLocalFile: (file: string, subpath?: string) => void;
+  onFocusNode: (id: string) => void;
+  onHoverNode: (id: string | null) => void;
+  onToggleBookmark: (url: string, title: string) => void;
+  isBookmarked: (url: string) => boolean;
 }
 
 export interface TabulaFlowNodeData extends Record<string, unknown> {

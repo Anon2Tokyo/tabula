@@ -85,6 +85,7 @@ function buildInjectedBridgeScript(
   var PROXY_ORIGIN = ${safeProxyOrigin};
   var CURRENT_URL = ${safeFinalUrl};
   var SOURCE_NODE_ID = ${safeNodeId};
+  var HOLD_MS = 500;
 
   function postToParent(payload) {
     try {
@@ -102,6 +103,24 @@ function buildInjectedBridgeScript(
     }
   }
 
+  function findLinkOrImage(el) {
+    var cur = el;
+    var foundImg = null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (!foundImg && cur.tagName === 'IMG' && cur.src) {
+        foundImg = cur;
+      }
+      if (cur.tagName === 'A' && cur.getAttribute && cur.getAttribute('href')) {
+        return { kind: 'link', el: cur, href: cur.getAttribute('href') };
+      }
+      cur = cur.parentElement;
+    }
+    if (foundImg) {
+      return { kind: 'image', el: foundImg, href: foundImg.currentSrc || foundImg.src };
+    }
+    return null;
+  }
+
   window.addEventListener('DOMContentLoaded', function () {
     postToParent({
       type: 'TABULA_PAGE_NAVIGATED',
@@ -111,7 +130,109 @@ function buildInjectedBridgeScript(
     });
   });
 
+  // Forward CanvasBrowser-style shortcuts even when focus is inside iframe
+  window.addEventListener('keydown', function (ev) {
+    var mod = ev.metaKey || ev.ctrlKey;
+    var key = (ev.key || '').toLowerCase();
+    if (mod && key === 't') {
+      ev.preventDefault();
+      postToParent({ type: 'TABULA_SHORTCUT', action: 'new-tab', sourceNodeId: SOURCE_NODE_ID });
+    } else if (mod && key === 'l') {
+      ev.preventDefault();
+      postToParent({ type: 'TABULA_SHORTCUT', action: 'replace-url', sourceNodeId: SOURCE_NODE_ID });
+    } else if (mod && key === 'd') {
+      ev.preventDefault();
+      postToParent({ type: 'TABULA_SHORTCUT', action: 'bookmark', sourceNodeId: SOURCE_NODE_ID });
+    } else if (mod && ev.shiftKey && key === 'c') {
+      ev.preventDefault();
+      postToParent({ type: 'TABULA_SHORTCUT', action: 'copy-url', sourceNodeId: SOURCE_NODE_ID });
+    } else if (key === 'escape') {
+      postToParent({ type: 'TABULA_SHORTCUT', action: 'escape', sourceNodeId: SOURCE_NODE_ID });
+    }
+  }, true);
+
+  // Click and hold (0.5s) an image or link to spawn a new frame next to source
+  var holdTimer = null;
+  var holdRing = null;
+  var holdStartX = 0;
+  var holdStartY = 0;
+  var suppressNextClick = false;
+
+  function clearHold() {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (holdRing && holdRing.parentNode) {
+      holdRing.parentNode.removeChild(holdRing);
+    }
+    holdRing = null;
+  }
+
+  function showHoldRing(x, y) {
+    clearHold();
+    var div = document.createElement('div');
+    div.style.cssText =
+      'position:fixed;z-index:2147483647;pointer-events:none;width:28px;height:28px;' +
+      'left:' + (x - 14) + 'px;top:' + (y - 14) + 'px;border-radius:50%;' +
+      'border:2.5px solid rgba(59,130,246,0.95);background:rgba(59,130,246,0.18);' +
+      'transform:scale(0.35);transition:transform ' + HOLD_MS + 'ms linear;box-sizing:border-box;';
+    document.documentElement.appendChild(div);
+    holdRing = div;
+    requestAnimationFrame(function () {
+      if (holdRing) holdRing.style.transform = 'scale(1.15)';
+    });
+  }
+
+  document.addEventListener('pointerdown', function (ev) {
+    if (ev.button !== 0) return;
+    var hit = findLinkOrImage(ev.target);
+    if (!hit) return;
+    if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
+    var absUrl = resolveUrl(hit.href);
+    if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
+
+    holdStartX = ev.clientX;
+    holdStartY = ev.clientY;
+    showHoldRing(ev.clientX, ev.clientY);
+
+    holdTimer = setTimeout(function () {
+      suppressNextClick = true;
+      clearHold();
+      var title =
+        hit.kind === 'image'
+          ? (hit.el.alt || 'Image').slice(0, 120)
+          : ((hit.el.textContent || '').trim().slice(0, 120) || absUrl);
+      postToParent({
+        type: 'TABULA_OPEN_CHILD_NODE',
+        sourceNodeId: SOURCE_NODE_ID,
+        url: absUrl,
+        title: title,
+        isImage: hit.kind === 'image'
+      });
+      setTimeout(function () { suppressNextClick = false; }, 350);
+    }, HOLD_MS);
+  }, true);
+
+  document.addEventListener('pointermove', function (ev) {
+    if (!holdTimer) return;
+    if (Math.hypot(ev.clientX - holdStartX, ev.clientY - holdStartY) > 10) {
+      clearHold();
+    }
+  }, true);
+
+  document.addEventListener('pointerup', clearHold, true);
+  document.addEventListener('pointercancel', clearHold, true);
+
+  // Option/Alt+click, Ctrl/Cmd+click, Shift+click, middle-click, or target=_blank -> new frame
   document.addEventListener('click', function (ev) {
+    if (suppressNextClick) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressNextClick = false;
+      return;
+    }
+
     var target = ev.target;
     while (target && target.tagName !== 'A') {
       target = target.parentElement;
@@ -125,6 +246,7 @@ function buildInjectedBridgeScript(
 
     var wantsChildNode =
       target.getAttribute('target') === '_blank' ||
+      ev.altKey ||
       ev.ctrlKey ||
       ev.metaKey ||
       ev.shiftKey ||
@@ -518,7 +640,9 @@ export class LocalProxyServer {
         res.writeHead(upstream.status, outHeaders);
         res.end(buffer);
       } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+        const causeMsg =
+          err instanceof Error && err.cause instanceof Error ? ` (${err.cause.message})` : '';
+        const message = (err instanceof Error ? err.message : String(err)) + causeMsg;
         res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
         res.end(`<!doctype html>
 <html>

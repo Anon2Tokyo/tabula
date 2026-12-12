@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Handle,
   NodeResizer,
@@ -8,14 +8,17 @@ import {
 } from '@xyflow/react';
 import {
   BookOpen,
+  Bookmark,
   ExternalLink,
   Globe,
+  Maximize2,
   RefreshCw,
   Snowflake,
   Trash2,
 } from 'lucide-react';
 import { marked } from 'marked';
 import type { LinkCanvasNode } from '../../../shared/canvas-types.js';
+import { resolveUrlOrSearch } from '../../../shared/url-utils.js';
 import type { TabulaFlowNode } from '../canvas-adapter.js';
 
 const MIN_LIVE_ZOOM = 0.35;
@@ -36,9 +39,14 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loadingReader, setLoadingReader] = useState(false);
 
+  useEffect(() => {
+    setUrlDraft(node.url);
+  }, [node.url]);
+
   const mode = node.tabula?.mode ?? 'live';
   const frozen = Boolean(node.tabula?.frozen);
   const title = node.tabula?.title || node.url;
+  const bookmarked = callbacks.isBookmarked(node.url);
 
   const isInViewport = useStore((state) => {
     const [tx, ty, zoom] = state.transform;
@@ -60,7 +68,8 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
     );
   });
 
-  const shouldRenderIframe = mode === 'live' && !frozen && isInViewport && Boolean(callbacks.proxyOrigin);
+  const shouldRenderIframe =
+    mode === 'live' && !frozen && isInViewport && Boolean(callbacks.proxyOrigin);
 
   const iframeSrc = useMemo(() => {
     if (!callbacks.proxyOrigin) return '';
@@ -83,14 +92,19 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
     ev.preventDefault();
     const trimmed = urlDraft.trim();
     if (!trimmed) return;
-    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    setUrlDraft(normalized);
+    const resolved = resolveUrlOrSearch(trimmed);
+    setUrlDraft(resolved.url);
     callbacks.onUpdateNode(id, (prev) =>
       prev.type === 'link'
         ? {
             ...prev,
-            url: normalized,
-            tabula: { ...prev.tabula, title: normalized, markdown: undefined, summary: undefined },
+            url: resolved.url,
+            tabula: {
+              ...prev.tabula,
+              title: resolved.displayTitle,
+              markdown: undefined,
+              summary: undefined,
+            },
           }
         : prev,
     );
@@ -134,7 +148,11 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
   };
 
   return (
-    <div className={`tabula-node-card ${selected ? 'selected' : ''}`}>
+    <div
+      className={`tabula-node-card ${selected ? 'selected' : ''}`}
+      onMouseEnter={() => callbacks.onHoverNode(id)}
+      onMouseLeave={() => callbacks.onHoverNode(null)}
+    >
       <NodeResizer
         minWidth={300}
         minHeight={220}
@@ -150,6 +168,24 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         <span className="tabula-node-title" title={title}>
           {title}
         </span>
+
+        <button
+          type="button"
+          className="tabula-icon-btn"
+          title="Focus Mode (Hover + Space)"
+          onClick={() => callbacks.onFocusNode(id)}
+        >
+          <Maximize2 size={13} />
+        </button>
+
+        <button
+          type="button"
+          className={`tabula-icon-btn ${bookmarked ? 'active' : ''}`}
+          title={bookmarked ? 'Remove bookmark (⌘D)' : 'Bookmark URL (⌘D)'}
+          onClick={() => callbacks.onToggleBookmark(node.url, title)}
+        >
+          <Bookmark size={13} fill={bookmarked ? 'currentColor' : 'none'} />
+        </button>
 
         <button
           type="button"
@@ -202,7 +238,7 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
           className="tabula-url-input"
           value={urlDraft}
           onChange={(e) => setUrlDraft(e.target.value)}
-          placeholder="https://..."
+          placeholder="Enter URL or search..."
         />
       </form>
 
