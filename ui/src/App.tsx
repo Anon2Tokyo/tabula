@@ -124,11 +124,12 @@ export const App: React.FC = () => {
   const [nodes, setNodes, onNodesChange] = useNodesState<TabulaFlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView, screenToFlowPosition, getViewport, setViewport } = useReactFlow();
   const hasLoadedRef = useRef(false);
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const pointerDropHandledRef = useRef(false);
+  const dragGhostPosRef = useRef<{ x: number; y: number } | null>(null);
   const hoveredNodeIdRef = useRef<string | null>(null);
   const draggingLinkRef = useRef<DraggedLinkPayload | null>(null);
   const nodesRef = useRef(nodes);
@@ -748,7 +749,10 @@ export const App: React.FC = () => {
           msg.iframeW,
           msg.iframeH,
         );
-        if (screenPos) setDragGhostPos(screenPos);
+        if (screenPos) {
+          dragGhostPosRef.current = screenPos;
+          setDragGhostPos(screenPos);
+        }
         return;
       }
 
@@ -760,12 +764,16 @@ export const App: React.FC = () => {
           msg.iframeW,
           msg.iframeH,
         );
-        if (screenPos) setDragGhostPos(screenPos);
+        if (screenPos) {
+          dragGhostPosRef.current = screenPos;
+          setDragGhostPos(screenPos);
+        }
         return;
       }
 
       if (msg.type === 'TABULA_POINTER_DRAG_CANCEL') {
         draggingLinkRef.current = null;
+        dragGhostPosRef.current = null;
         setDraggingLink(null);
         setDragGhostPos(null);
         setIsInteracting(false);
@@ -782,6 +790,7 @@ export const App: React.FC = () => {
           isImage: msg.isImage,
         };
         draggingLinkRef.current = null;
+        dragGhostPosRef.current = null;
         setDraggingLink(null);
         setDragGhostPos(null);
         setIsInteracting(false);
@@ -965,13 +974,16 @@ export const App: React.FC = () => {
       if (!payload || !payload.url) return;
       pointerDropHandledRef.current = true;
       draggingLinkRef.current = null;
+      dragGhostPosRef.current = null;
       setDraggingLink(null);
       setDragGhostPos(null);
       void finalizeDraggedLinkAt(payload, clientX, clientY);
     };
 
     const onParentPointerMove = (ev: PointerEvent | MouseEvent) => {
-      setDragGhostPos({ x: ev.clientX, y: ev.clientY });
+      const pos = { x: ev.clientX, y: ev.clientY };
+      dragGhostPosRef.current = pos;
+      setDragGhostPos(pos);
       if ((ev.buttons & 1) === 0) {
         completeDrop(ev.clientX, ev.clientY);
       }
@@ -981,17 +993,57 @@ export const App: React.FC = () => {
       completeDrop(ev.clientX, ev.clientY);
     };
 
+    // 60fps edge auto-pan: when dragging a link near any viewport border, smoothly pan the canvas!
+    let rafId = 0;
+    const EDGE_ZONE = 96;
+    const TOP_OFFSET = 46;
+    const MAX_SPEED = 18;
+
+    const tickAutoPan = () => {
+      const pos = dragGhostPosRef.current;
+      if (pos) {
+        let dx = 0;
+        let dy = 0;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+
+        if (pos.x > w - EDGE_ZONE) {
+          const ratio = Math.min(1, (pos.x - (w - EDGE_ZONE)) / EDGE_ZONE);
+          dx = -MAX_SPEED * (0.25 + 0.75 * ratio);
+        } else if (pos.x < EDGE_ZONE) {
+          const ratio = Math.min(1, (EDGE_ZONE - pos.x) / EDGE_ZONE);
+          dx = MAX_SPEED * (0.25 + 0.75 * ratio);
+        }
+
+        if (pos.y > h - EDGE_ZONE) {
+          const ratio = Math.min(1, (pos.y - (h - EDGE_ZONE)) / EDGE_ZONE);
+          dy = -MAX_SPEED * (0.25 + 0.75 * ratio);
+        } else if (pos.y < TOP_OFFSET + EDGE_ZONE) {
+          const ratio = Math.min(1, (TOP_OFFSET + EDGE_ZONE - pos.y) / EDGE_ZONE);
+          dy = MAX_SPEED * (0.25 + 0.75 * ratio);
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          const vp = getViewport();
+          void setViewport({ x: vp.x + dx, y: vp.y + dy, zoom: vp.zoom }, { duration: 0 });
+        }
+      }
+      rafId = window.requestAnimationFrame(tickAutoPan);
+    };
+    rafId = window.requestAnimationFrame(tickAutoPan);
+
     window.addEventListener('pointermove', onParentPointerMove, true);
     window.addEventListener('mousemove', onParentPointerMove, true);
     window.addEventListener('pointerup', onParentPointerUp, true);
     window.addEventListener('mouseup', onParentPointerUp, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onParentPointerMove, true);
       window.removeEventListener('mousemove', onParentPointerMove, true);
       window.removeEventListener('pointerup', onParentPointerUp, true);
       window.removeEventListener('mouseup', onParentPointerUp, true);
     };
-  }, [draggingLink]);
+  }, [draggingLink, getViewport, setViewport]);
 
   const handleCanvasDrop = async (ev: React.DragEvent) => {
     ev.preventDefault();
@@ -1308,7 +1360,7 @@ export const App: React.FC = () => {
         <div className="tabula-toolbar-group">
           <span className="tabula-brand">
             <Sparkles size={15} color="#60a5fa" />
-            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.7</span>
+            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.8</span>
           </span>
 
           <select
