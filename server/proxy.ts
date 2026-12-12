@@ -148,7 +148,7 @@ function buildInjectedBridgeScript(
       postToParent({ type: 'TABULA_SHORTCUT', action: 'copy-url', sourceNodeId: SOURCE_NODE_ID });
     } else if (key === 'escape') {
       postToParent({ type: 'TABULA_SHORTCUT', action: 'escape', sourceNodeId: SOURCE_NODE_ID });
-    } else if (key === 'delete') {
+    } else if (key === 'delete' || key === 'backspace') {
       var ae = document.activeElement;
       var inEditable =
         ae &&
@@ -179,8 +179,9 @@ function buildInjectedBridgeScript(
     });
   }
 
-  // Pointer Drag-Out: press & drag any link or image (>14px) to pull it out onto the canvas as a new node.
-  // Works reliably inside nested sandboxed iframes where HTML5 drag/drop is blocked.
+  // Pointer Drag-Out with iframe pointer capture:
+  // Chromium keeps pointermove/pointerup routed to the origin iframe while dragging outside its bounds,
+  // so we stream relative coordinates (relX, relY) to the parent canvas and drop on pointerup!
   var pendingDrag = null;
   var suppressNextClick = false;
 
@@ -210,37 +211,93 @@ function buildInjectedBridgeScript(
       isImage: hit.kind === 'image',
       startX: ev.clientX,
       startY: ev.clientY,
+      pointerId: ev.pointerId,
+      captureEl: hit.el,
       triggered: false
     };
   }, true);
 
-  document.addEventListener('pointermove', function (ev) {
-    if (!pendingDrag || pendingDrag.triggered) return;
+  window.addEventListener('pointermove', function (ev) {
+    if (!pendingDrag) return;
     if ((ev.buttons & 1) === 0) {
+      if (pendingDrag.triggered) {
+        postToParent({ type: 'TABULA_POINTER_DRAG_CANCEL', sourceNodeId: SOURCE_NODE_ID });
+      }
       pendingDrag = null;
       return;
     }
+
     var dist = Math.hypot(ev.clientX - pendingDrag.startX, ev.clientY - pendingDrag.startY);
-    if (dist >= 14) {
+    if (!pendingDrag.triggered && dist >= 14) {
       pendingDrag.triggered = true;
       suppressNextClick = true;
       try { window.getSelection && window.getSelection().removeAllRanges(); } catch (_) {}
+      try {
+        if (pendingDrag.captureEl && pendingDrag.captureEl.setPointerCapture) {
+          pendingDrag.captureEl.setPointerCapture(pendingDrag.pointerId);
+        }
+      } catch (_) {}
       postToParent({
         type: 'TABULA_POINTER_DRAG_START',
         sourceNodeId: SOURCE_NODE_ID,
         url: pendingDrag.url,
         title: pendingDrag.title,
-        isImage: pendingDrag.isImage
+        isImage: pendingDrag.isImage,
+        relX: ev.clientX,
+        relY: ev.clientY,
+        iframeW: window.innerWidth,
+        iframeH: window.innerHeight
       });
-      setTimeout(function () { suppressNextClick = false; }, 400);
+    } else if (pendingDrag.triggered) {
+      postToParent({
+        type: 'TABULA_POINTER_DRAG_MOVE',
+        sourceNodeId: SOURCE_NODE_ID,
+        relX: ev.clientX,
+        relY: ev.clientY,
+        iframeW: window.innerWidth,
+        iframeH: window.innerHeight
+      });
     }
   }, true);
 
-  document.addEventListener('pointerup', function () {
+  window.addEventListener('pointerup', function (ev) {
+    if (!pendingDrag) return;
+    var drag = pendingDrag;
     pendingDrag = null;
+    try {
+      if (drag.captureEl && drag.captureEl.releasePointerCapture) {
+        drag.captureEl.releasePointerCapture(drag.pointerId);
+      }
+    } catch (_) {}
+
+    if (drag.triggered) {
+      var dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);
+      var outside =
+        ev.clientX < 0 ||
+        ev.clientX > window.innerWidth ||
+        ev.clientY < 0 ||
+        ev.clientY > window.innerHeight;
+      postToParent({
+        type: 'TABULA_POINTER_DRAG_DROP',
+        sourceNodeId: SOURCE_NODE_ID,
+        url: drag.url,
+        title: drag.title,
+        isImage: drag.isImage,
+        relX: ev.clientX,
+        relY: ev.clientY,
+        iframeW: window.innerWidth,
+        iframeH: window.innerHeight,
+        outside: outside,
+        dist: dist
+      });
+      setTimeout(function () { suppressNextClick = false; }, 350);
+    }
   }, true);
 
-  document.addEventListener('pointercancel', function () {
+  window.addEventListener('pointercancel', function () {
+    if (pendingDrag && pendingDrag.triggered) {
+      postToParent({ type: 'TABULA_POINTER_DRAG_CANCEL', sourceNodeId: SOURCE_NODE_ID });
+    }
     pendingDrag = null;
   }, true);
 

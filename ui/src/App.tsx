@@ -588,7 +588,13 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (key === 'delete' && !isEditableElement(ev.target) && !omniBar && !modalKind && !showSettings) {
+      if (
+        (key === 'delete' || key === 'backspace') &&
+        !isEditableElement(ev.target) &&
+        !omniBar &&
+        !modalKind &&
+        !showSettings
+      ) {
         const selectedIds = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
         const idsToDelete =
           selectedIds.length > 0
@@ -693,9 +699,36 @@ export const App: React.FC = () => {
             title?: string;
             side?: 'left' | 'right';
             isImage?: boolean;
+            relX?: number;
+            relY?: number;
+            iframeW?: number;
+            iframeH?: number;
+            outside?: boolean;
+            dist?: number;
           }
         | undefined;
       if (!msg || typeof msg !== 'object') return;
+
+      const mapIframeRelToScreen = (
+        sourceNodeId: string | undefined,
+        relX: number | undefined,
+        relY: number | undefined,
+        iframeW: number | undefined,
+        iframeH: number | undefined,
+      ): { x: number; y: number } | null => {
+        if (!sourceNodeId || relX === undefined || relY === undefined) return null;
+        const iframeEl = document.querySelector(
+          `[data-id="${sourceNodeId}"] iframe.tabula-iframe`,
+        );
+        if (!iframeEl) return null;
+        const rect = iframeEl.getBoundingClientRect();
+        const scaleX = iframeW && iframeW > 0 ? rect.width / iframeW : 1;
+        const scaleY = iframeH && iframeH > 0 ? rect.height / iframeH : 1;
+        return {
+          x: rect.left + relX * scaleX,
+          y: rect.top + relY * scaleY,
+        };
+      };
 
       if (msg.type === 'TABULA_POINTER_DRAG_START' && msg.url) {
         const payload: DraggedLinkPayload = {
@@ -706,7 +739,81 @@ export const App: React.FC = () => {
         };
         draggingLinkRef.current = payload;
         setDraggingLink(payload);
+        const screenPos = mapIframeRelToScreen(
+          msg.sourceNodeId,
+          msg.relX,
+          msg.relY,
+          msg.iframeW,
+          msg.iframeH,
+        );
+        if (screenPos) setDragGhostPos(screenPos);
+        return;
+      }
+
+      if (msg.type === 'TABULA_POINTER_DRAG_MOVE') {
+        const screenPos = mapIframeRelToScreen(
+          msg.sourceNodeId,
+          msg.relX,
+          msg.relY,
+          msg.iframeW,
+          msg.iframeH,
+        );
+        if (screenPos) setDragGhostPos(screenPos);
+        return;
+      }
+
+      if (msg.type === 'TABULA_POINTER_DRAG_CANCEL') {
+        draggingLinkRef.current = null;
+        setDraggingLink(null);
         setDragGhostPos(null);
+        return;
+      }
+
+      if (msg.type === 'TABULA_POINTER_DRAG_DROP' && msg.url) {
+        const payload: DraggedLinkPayload = {
+          url: msg.url,
+          title: msg.title,
+          sourceNodeId: msg.sourceNodeId,
+          isImage: msg.isImage,
+        };
+        draggingLinkRef.current = null;
+        setDraggingLink(null);
+        setDragGhostPos(null);
+
+        // Create the node when dragged outside the frame OR dragged >= 60px intentionally
+        if (msg.outside || (msg.dist ?? 0) >= 60) {
+          const screenPos = mapIframeRelToScreen(
+            msg.sourceNodeId,
+            msg.relX,
+            msg.relY,
+            msg.iframeW,
+            msg.iframeH,
+          );
+          if (screenPos) {
+            void finalizeDraggedLinkAt(payload, screenPos.x, screenPos.y);
+          } else {
+            const side: 'left' | 'right' = (msg.relX ?? 1) < 0 ? 'left' : 'right';
+            if (app) {
+              void (async () => {
+                const res = await app.callServerTool({
+                  name: 'app_open_child_webpage',
+                  arguments: {
+                    url: payload.url,
+                    title: payload.title,
+                    source_node_id: payload.sourceNodeId,
+                    side,
+                    workspace_name: workspaceRef.current,
+                  },
+                });
+                const sc = res.structuredContent as { document?: TabulaCanvasDocument } | undefined;
+                if (sc?.document) {
+                  applyDocument(sc.document);
+                  showToast(`Created linked node: ${payload.title || payload.url}`);
+                }
+              })();
+            }
+          }
+        }
         return;
       }
 
@@ -855,19 +962,6 @@ export const App: React.FC = () => {
     if (firstLine && /^https?:\/\//i.test(firstLine)) {
       await finalizeDraggedLinkAt({ url: firstLine, title: firstLine }, ev.clientX, ev.clientY);
     }
-  };
-
-  const handlePointerOverlayMove = (ev: React.PointerEvent) => {
-    setDragGhostPos({ x: ev.clientX, y: ev.clientY });
-  };
-
-  const handlePointerOverlayUp = async (ev: React.PointerEvent) => {
-    const payload = draggingLinkRef.current;
-    draggingLinkRef.current = null;
-    setDraggingLink(null);
-    setDragGhostPos(null);
-    if (!payload || !payload.url) return;
-    await finalizeDraggedLinkAt(payload, ev.clientX, ev.clientY);
   };
 
   const handleSaveSettings = async (ev: React.FormEvent) => {
@@ -1326,38 +1420,25 @@ export const App: React.FC = () => {
           minZoom={0.15}
           maxZoom={2}
           fitView
-          deleteKeyCode={['Delete']}
+          deleteKeyCode={['Delete', 'Backspace']}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#334155" />
           <Controls />
           <MiniMap pannable zoomable />
         </ReactFlow>
 
-        {draggingLink && (
+        {draggingLink && dragGhostPos && (
           <div
-            className="tabula-pointer-drag-overlay"
-            onPointerMove={handlePointerOverlayMove}
-            onPointerUp={(e) => void handlePointerOverlayUp(e)}
-            onPointerCancel={() => {
-              draggingLinkRef.current = null;
-              setDraggingLink(null);
-              setDragGhostPos(null);
+            className="tabula-drag-ghost"
+            style={{
+              left: Math.min(window.innerWidth - 290, Math.max(12, dragGhostPos.x + 14)),
+              top: Math.min(window.innerHeight - 70, Math.max(12, dragGhostPos.y + 14)),
             }}
           >
-            {dragGhostPos && (
-              <div
-                className="tabula-drag-ghost"
-                style={{
-                  left: Math.min(window.innerWidth - 290, dragGhostPos.x + 14),
-                  top: Math.min(window.innerHeight - 70, dragGhostPos.y + 14),
-                }}
-              >
-                <div style={{ fontWeight: 600 }}>
-                  + {draggingLink.title || 'New Webpage Node'}
-                </div>
-                <div className="tabula-drag-ghost-url">{draggingLink.url}</div>
-              </div>
-            )}
+            <div style={{ fontWeight: 600 }}>
+              + {draggingLink.title || 'New Webpage Node'}
+            </div>
+            <div className="tabula-drag-ghost-url">{draggingLink.url}</div>
           </div>
         )}
 
