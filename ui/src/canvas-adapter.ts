@@ -1,4 +1,4 @@
-import type { Edge, Node } from '@xyflow/react';
+import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import type {
   TabulaCanvasDocument,
   TabulaCanvasEdge,
@@ -55,16 +55,29 @@ export function documentToFlow(
     },
   }));
 
-  const edges: Edge[] = doc.edges.map((edge) => ({
-    id: edge.id,
-    source: edge.fromNode,
-    target: edge.toNode,
-    label: edge.label,
-    animated: false,
-    style: { stroke: '#64748b', strokeWidth: 1.8 },
-    labelStyle: { fill: '#e2e8f0', fontSize: 11, fontWeight: 500 },
-    labelBgStyle: { fill: '#1e293b', fillOpacity: 0.9 },
-  }));
+  const edges: Edge[] = doc.edges.map((edge) => {
+    const isLeftOut = edge.fromSide === 'left';
+    const isRightIn = edge.toSide === 'right';
+    return {
+      id: edge.id,
+      type: 'default',
+      source: edge.fromNode,
+      target: edge.toNode,
+      sourceHandle: isLeftOut ? 'left-source' : 'right-source',
+      targetHandle: isRightIn ? 'right-target' : 'left-target',
+      label: edge.label,
+      animated: false,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 18,
+        height: 18,
+        color: '#64748b',
+      },
+      style: { stroke: '#64748b', strokeWidth: 1.8 },
+      labelStyle: { fill: '#e2e8f0', fontSize: 11, fontWeight: 500 },
+      labelBgStyle: { fill: '#1e293b', fillOpacity: 0.9 },
+    };
+  });
 
   return { nodes, edges };
 }
@@ -100,9 +113,9 @@ export function flowToDocument(
   const canvasEdges: TabulaCanvasEdge[] = edges.map((edge) => ({
     id: edge.id,
     fromNode: edge.source,
-    fromSide: 'right',
+    fromSide: edge.sourceHandle === 'left-source' ? 'left' : 'right',
     toNode: edge.target,
-    toSide: 'left',
+    toSide: edge.targetHandle === 'right-target' ? 'right' : 'left',
     toEnd: 'arrow',
     label: typeof edge.label === 'string' && edge.label.trim() ? edge.label.trim() : undefined,
   }));

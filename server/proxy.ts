@@ -130,7 +130,7 @@ function buildInjectedBridgeScript(
     });
   });
 
-  // Forward CanvasBrowser-style shortcuts even when focus is inside iframe
+  // Forward Tabula spatial-browser shortcuts even when focus is inside iframe
   window.addEventListener('keydown', function (ev) {
     var mod = ev.metaKey || ev.ctrlKey;
     var key = (ev.key || '').toLowerCase();
@@ -151,7 +151,99 @@ function buildInjectedBridgeScript(
     }
   }, true);
 
-  // Click and hold (0.5s) an image or link to spawn a new frame next to source
+  function pickSideForRect(rect) {
+    var midX = rect.left + rect.width / 2;
+    return midX < window.innerWidth * 0.42 ? 'left' : 'right';
+  }
+
+  function spawnLinkAsNode(absUrl, title, side, isImage) {
+    postToParent({
+      type: 'TABULA_OPEN_CHILD_NODE',
+      sourceNodeId: SOURCE_NODE_ID,
+      url: absUrl,
+      title: title,
+      side: side || 'right',
+      isImage: Boolean(isImage)
+    });
+  }
+
+  // Hover pill: hovering any link shows a subtle floating "+↗" pill to pull the link out as a connected node
+  var hoverPill = null;
+  var hoverHideTimer = null;
+  var activeHoverTarget = null;
+
+  function ensureHoverPill() {
+    if (hoverPill) return hoverPill;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '↗ Node';
+    btn.title = 'Pull link out as a new connected canvas node';
+    btn.style.cssText =
+      'position:fixed;z-index:2147483647;display:none;align-items:center;gap:3px;' +
+      'padding:2px 7px;border-radius:999px;border:1px solid rgba(59,130,246,0.55);' +
+      'background:rgba(15,23,42,0.92);color:#e0f2fe;font:600 11px/1.4 system-ui,sans-serif;' +
+      'cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.32);user-select:none;';
+    btn.addEventListener('mouseenter', function () {
+      if (hoverHideTimer) { clearTimeout(hoverHideTimer); hoverHideTimer = null; }
+    });
+    btn.addEventListener('mouseleave', function () {
+      scheduleHidePill();
+    });
+    btn.addEventListener('mousedown', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    });
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!activeHoverTarget) return;
+      spawnLinkAsNode(activeHoverTarget.url, activeHoverTarget.title, activeHoverTarget.side, false);
+      btn.style.display = 'none';
+    });
+    document.documentElement.appendChild(btn);
+    hoverPill = btn;
+    return btn;
+  }
+
+  function scheduleHidePill() {
+    if (hoverHideTimer) clearTimeout(hoverHideTimer);
+    hoverHideTimer = setTimeout(function () {
+      if (hoverPill) hoverPill.style.display = 'none';
+      activeHoverTarget = null;
+    }, 260);
+  }
+
+  document.addEventListener('mouseover', function (ev) {
+    var hit = findLinkOrImage(ev.target);
+    if (!hit || hit.kind !== 'link') return;
+    if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
+    var absUrl = resolveUrl(hit.href);
+    if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
+    if (hoverHideTimer) { clearTimeout(hoverHideTimer); hoverHideTimer = null; }
+    var rect = hit.el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return;
+    var pill = ensureHoverPill();
+    var left = Math.min(window.innerWidth - 76, Math.max(6, rect.right + 4));
+    var top = Math.max(6, rect.top - 4);
+    pill.style.left = left + 'px';
+    pill.style.top = top + 'px';
+    pill.style.display = 'inline-flex';
+    activeHoverTarget = {
+      url: absUrl,
+      title: (hit.el.textContent || '').trim().slice(0, 120) || absUrl,
+      side: pickSideForRect(rect)
+    };
+  }, true);
+
+  document.addEventListener('mouseout', function (ev) {
+    if (hoverPill && (ev.relatedTarget === hoverPill || hoverPill.contains(ev.relatedTarget))) return;
+    var hit = findLinkOrImage(ev.target);
+    if (hit && hit.kind === 'link') {
+      scheduleHidePill();
+    }
+  }, true);
+
+  // Click and hold (0.5s) an image or link to pull it out as a new connected frame
   var holdTimer = null;
   var holdRing = null;
   var holdStartX = 0;
@@ -186,6 +278,7 @@ function buildInjectedBridgeScript(
 
   document.addEventListener('pointerdown', function (ev) {
     if (ev.button !== 0) return;
+    if (hoverPill && (ev.target === hoverPill || hoverPill.contains(ev.target))) return;
     var hit = findLinkOrImage(ev.target);
     if (!hit) return;
     if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
@@ -194,6 +287,7 @@ function buildInjectedBridgeScript(
 
     holdStartX = ev.clientX;
     holdStartY = ev.clientY;
+    var side = pickSideForRect(hit.el.getBoundingClientRect());
     showHoldRing(ev.clientX, ev.clientY);
 
     holdTimer = setTimeout(function () {
@@ -203,13 +297,7 @@ function buildInjectedBridgeScript(
         hit.kind === 'image'
           ? (hit.el.alt || 'Image').slice(0, 120)
           : ((hit.el.textContent || '').trim().slice(0, 120) || absUrl);
-      postToParent({
-        type: 'TABULA_OPEN_CHILD_NODE',
-        sourceNodeId: SOURCE_NODE_ID,
-        url: absUrl,
-        title: title,
-        isImage: hit.kind === 'image'
-      });
+      spawnLinkAsNode(absUrl, title, side, hit.kind === 'image');
       setTimeout(function () { suppressNextClick = false; }, 350);
     }, HOLD_MS);
   }, true);
@@ -226,6 +314,7 @@ function buildInjectedBridgeScript(
 
   // Option/Alt+click, Ctrl/Cmd+click, Shift+click, middle-click, or target=_blank -> new frame
   document.addEventListener('click', function (ev) {
+    if (hoverPill && (ev.target === hoverPill || hoverPill.contains(ev.target))) return;
     if (suppressNextClick) {
       ev.preventDefault();
       ev.stopPropagation();
@@ -256,12 +345,12 @@ function buildInjectedBridgeScript(
     ev.stopPropagation();
 
     if (wantsChildNode) {
-      postToParent({
-        type: 'TABULA_OPEN_CHILD_NODE',
-        sourceNodeId: SOURCE_NODE_ID,
-        url: absUrl,
-        title: (target.textContent || '').trim().slice(0, 120) || absUrl
-      });
+      spawnLinkAsNode(
+        absUrl,
+        (target.textContent || '').trim().slice(0, 120) || absUrl,
+        pickSideForRect(target.getBoundingClientRect()),
+        false
+      );
     } else {
       window.location.href =
         PROXY_ORIGIN +

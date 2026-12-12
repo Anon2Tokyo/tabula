@@ -160,8 +160,10 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         lineStyle={{ borderColor: '#3b82f6' }}
         handleStyle={{ width: 8, height: 8, background: '#3b82f6' }}
       />
-      <Handle type="target" position={Position.Left} />
-      <Handle type="source" position={Position.Right} />
+      <Handle id="left-target" type="target" position={Position.Left} />
+      <Handle id="left-source" type="source" position={Position.Left} />
+      <Handle id="right-target" type="target" position={Position.Right} />
+      <Handle id="right-source" type="source" position={Position.Right} />
 
       <div className="tabula-node-header">
         <Globe size={14} color="#60a5fa" />

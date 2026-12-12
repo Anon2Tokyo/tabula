@@ -1,7 +1,7 @@
 /**
- * Smart URL or search query resolver (browser OmniBar semantics).
+ * Smart URL or search query resolver (Tabula OmniBar semantics).
  * - Valid URLs / hostnames / localhost -> normalized http(s) URL
- * - Free-form search terms (e.g. "fsfsd", "kafka vs rocketmq") -> Bing search URL
+ * - Free-form search terms (e.g. "kafka vs rocketmq") -> Google Search URL
  */
 
 export interface ResolvedNavigation {
@@ -15,14 +15,14 @@ const DOMAIN_LIKE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d
 
 export function resolveUrlOrSearch(
   rawInput: string,
-  searchEngineBase = 'https://www.bing.com/search?q=',
+  searchEngineBase = 'https://www.google.com/search?q=',
 ): ResolvedNavigation {
   const input = rawInput.trim();
   if (!input) {
     return {
-      url: 'https://www.bing.com/',
+      url: 'https://www.google.com/',
       isSearch: false,
-      displayTitle: 'Bing',
+      displayTitle: 'Google',
     };
   }
 
@@ -54,7 +54,7 @@ export function resolveUrlOrSearch(
     };
   }
 
-  // No whitespace and matches domain.tld (e.g. canvasbrowser.io, github.com/foo)
+  // No whitespace and matches domain.tld (e.g. wikipedia.org, github.com/foo)
   if (!/\s/.test(input) && DOMAIN_LIKE.test(input)) {
     const url = `https://${input}`;
     return {
@@ -64,10 +64,10 @@ export function resolveUrlOrSearch(
     };
   }
 
-  // Otherwise treat as a search query
+  // Otherwise treat as a Google search query
   return {
     url: `${searchEngineBase}${encodeURIComponent(input)}`,
     isSearch: true,
-    displayTitle: `Search: ${input}`,
+    displayTitle: `Google: ${input}`,
   };
 }

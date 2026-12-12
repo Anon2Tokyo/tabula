@@ -42,8 +42,10 @@ export const NoteNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         lineStyle={{ borderColor: accent }}
         handleStyle={{ width: 8, height: 8, background: accent }}
       />
-      <Handle type="target" position={Position.Left} />
-      <Handle type="source" position={Position.Right} />
+      <Handle id="left-target" type="target" position={Position.Left} />
+      <Handle id="left-source" type="source" position={Position.Left} />
+      <Handle id="right-target" type="target" position={Position.Right} />
+      <Handle id="right-source" type="source" position={Position.Right} />
 
       <div className="tabula-node-header">
         <StickyNote size={14} color={accent} />

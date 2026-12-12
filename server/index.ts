@@ -634,11 +634,12 @@ export async function createTabulaRuntime(options?: {
     'app_open_child_webpage',
     {
       title: 'Open Child Webpage (App)',
-      description: 'Internal app tool to spawn a linked child webpage card when a user opens a link from an iframe.',
+      description: 'Internal app tool to spawn a linked child webpage card when a user extracts a link from an iframe.',
       inputSchema: {
         url: z.string().url(),
         title: z.string().optional(),
         source_node_id: z.string().optional(),
+        side: z.enum(['left', 'right']).optional(),
         workspace_name: z.string().optional(),
       },
       _meta: APP_ONLY_META,
@@ -649,7 +650,7 @@ export async function createTabulaRuntime(options?: {
         url: args.url,
         title: args.title,
         parentNodeId: args.source_node_id,
-        edgeLabel: 'link',
+        side: args.side ?? 'right',
       });
       return {
         content: [{ type: 'text', text: `Opened child webpage ${node.id}` }],

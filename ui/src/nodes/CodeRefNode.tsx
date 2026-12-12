@@ -25,8 +25,10 @@ export const CodeRefNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         lineStyle={{ borderColor: '#10b981' }}
         handleStyle={{ width: 8, height: 8, background: '#10b981' }}
       />
-      <Handle type="target" position={Position.Left} />
-      <Handle type="source" position={Position.Right} />
+      <Handle id="left-target" type="target" position={Position.Left} />
+      <Handle id="left-source" type="source" position={Position.Left} />
+      <Handle id="right-target" type="target" position={Position.Right} />
+      <Handle id="right-source" type="source" position={Position.Right} />
 
       <div className="tabula-node-header">
         <Code2 size={14} color="#34d399" />

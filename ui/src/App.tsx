@@ -514,7 +514,7 @@ export const App: React.FC = () => {
     return () => source.close();
   }, [proxyOrigin, workspace, applyDocument]);
 
-  // Global CanvasBrowser-style keyboard shortcuts
+  // Global Tabula spatial-browser keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       const mod = ev.metaKey || ev.ctrlKey;
@@ -607,6 +607,7 @@ export const App: React.FC = () => {
             sourceNodeId?: string;
             url?: string;
             title?: string;
+            side?: 'left' | 'right';
           }
         | undefined;
       if (!msg || typeof msg !== 'object') return;
@@ -635,6 +636,7 @@ export const App: React.FC = () => {
                 url: msg.url,
                 title: msg.title,
                 source_node_id: msg.sourceNodeId,
+                side: msg.side ?? 'right',
                 workspace_name: workspaceRef.current,
               },
             });
@@ -1086,7 +1088,7 @@ export const App: React.FC = () => {
               <span className="tabula-kbd">Hover+Space</span>Focus
             </span>
             <span>
-              <span className="tabula-kbd">Alt+Click / Hold 0.5s</span>New Frame
+              <span className="tabula-kbd">Hover Link → ↗ Node</span> / <span className="tabula-kbd">Alt+Click</span>Pull Out Node
             </span>
           </div>
         )}
@@ -1293,7 +1295,7 @@ export const App: React.FC = () => {
                   placeholder={
                     omniBar.mode === 'replace'
                       ? 'Replace frame URL or enter search terms...'
-                      : 'Enter URL (e.g. canvasbrowser.io) or search anything...'
+                      : 'Enter URL (e.g. wikipedia.org) or Google search...'
                   }
                   autoFocus
                 />

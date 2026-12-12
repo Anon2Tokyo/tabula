@@ -211,13 +211,20 @@ export class CanvasStore {
     width: number,
     height: number,
     parentNodeId?: string,
+    side: 'left' | 'right' = 'right',
   ): { x: number; y: number } {
     if (parentNodeId) {
       const parent = doc.nodes.find((n) => n.id === parentNodeId);
       if (parent) {
-        const siblingCount = doc.edges.filter((e) => e.fromNode === parentNodeId).length;
+        const siblingCount = doc.edges.filter(
+          (e) => e.fromNode === parentNodeId && (e.fromSide ?? 'right') === side,
+        ).length;
+        const x =
+          side === 'left'
+            ? Math.round(parent.x - width - 110)
+            : Math.round(parent.x + parent.width + 110);
         return {
-          x: Math.round(parent.x + parent.width + 110),
+          x,
           y: Math.round(parent.y + siblingCount * (height + 48)),
         };
       }
@@ -244,6 +251,7 @@ export class CanvasStore {
     width?: number;
     height?: number;
     parentNodeId?: string;
+    side?: 'left' | 'right';
     edgeLabel?: string;
     mode?: 'live' | 'reader';
     summary?: string;
@@ -253,10 +261,11 @@ export class CanvasStore {
     const doc = this.load(clean);
     const width = params.width ?? DEFAULT_WEBPAGE_WIDTH;
     const height = params.height ?? DEFAULT_WEBPAGE_HEIGHT;
+    const side = params.side ?? 'right';
     const pos =
       params.x !== undefined && params.y !== undefined
         ? { x: Math.round(params.x), y: Math.round(params.y) }
-        : this.computeNextPosition(doc, width, height, params.parentNodeId);
+        : this.computeNextPosition(doc, width, height, params.parentNodeId, side);
 
     const parsedHost = (() => {
       try {
@@ -292,9 +301,9 @@ export class CanvasStore {
       createdEdge = {
         id: makeId('edge'),
         fromNode: params.parentNodeId,
-        fromSide: 'right',
+        fromSide: side,
         toNode: node.id,
-        toSide: 'left',
+        toSide: side === 'left' ? 'right' : 'left',
         toEnd: 'arrow',
         label: params.edgeLabel?.trim() || undefined,
       };
