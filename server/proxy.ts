@@ -80,6 +80,12 @@ function buildInjectedBridgeScript(
   const safeNodeId = JSON.stringify(nodeId);
 
   return `
+<style data-tabula-bridge-style="1">
+  a, a *, img {
+    -webkit-user-drag: none !important;
+    user-drag: none !important;
+  }
+</style>
 <script data-tabula-bridge="1">
 (function () {
   var PROXY_ORIGIN = ${safeProxyOrigin};
@@ -200,6 +206,9 @@ function buildInjectedBridgeScript(
     var absUrl = resolveUrl(hit.href);
     if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
 
+    // Prevent browser native link drag-ghost & text selection from hijacking pointermove!
+    ev.preventDefault();
+
     var title =
       hit.kind === 'image'
         ? (hit.el.alt || 'Image').slice(0, 120)
@@ -228,7 +237,7 @@ function buildInjectedBridgeScript(
     }
 
     var dist = Math.hypot(ev.clientX - pendingDrag.startX, ev.clientY - pendingDrag.startY);
-    if (!pendingDrag.triggered && dist >= 14) {
+    if (!pendingDrag.triggered && dist >= 6) {
       pendingDrag.triggered = true;
       suppressNextClick = true;
       try { window.getSelection && window.getSelection().removeAllRanges(); } catch (_) {}
@@ -440,6 +449,7 @@ export class LocalProxyServer {
   private port = 0;
   private readonly sseClients = new Map<http.ServerResponse, string>();
   private readonly extractCache = new Map<string, CacheEntry>();
+  private readonly cookieJar = new Map<string, Map<string, string>>();
   private proxyDispatcher: Dispatcher | undefined;
   private upstreamProxyUrl = '';
 
@@ -557,25 +567,79 @@ export class LocalProxyServer {
     }
   }
 
+  private getCookieHeader(hostname: string): string {
+    const jar = this.cookieJar.get(hostname.toLowerCase());
+    if (!jar || jar.size === 0) return '';
+    return Array.from(jar.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+  }
+
+  private storeResponseCookies(hostname: string, headers: { getSetCookie?: () => string[]; get: (k: string) => string | null }): void {
+    const hostKey = hostname.toLowerCase();
+    const setCookies =
+      typeof headers.getSetCookie === 'function'
+        ? headers.getSetCookie()
+        : headers.get('set-cookie')
+          ? [headers.get('set-cookie')!]
+          : [];
+    if (setCookies.length === 0) return;
+
+    let jar = this.cookieJar.get(hostKey);
+    if (!jar) {
+      jar = new Map<string, string>();
+      this.cookieJar.set(hostKey, jar);
+    }
+    for (const raw of setCookies) {
+      const pair = raw.split(';')[0]?.trim();
+      if (!pair) continue;
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      if (name) jar.set(name, value);
+    }
+  }
+
   private async fetchUpstream(targetUrl: string, timeoutMs = 15_000) {
-    const headers = {
+    const parsedTarget = new URL(targetUrl);
+    const cookieHeader = this.getCookieHeader(parsedTarget.hostname);
+    const headers: Record<string, string> = {
       'user-agent': DEFAULT_USER_AGENT,
       accept:
-        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+      'accept-language': 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7',
+      'sec-ch-ua': '"Chromium";v="134", "Not:A-Brand";v="24", "Google Chrome";v="134"',
+      'sec-ch-ua-mobile': '?0',
+      'sec-ch-ua-platform': '"Windows"',
+      'sec-fetch-dest': 'document',
+      'sec-fetch-mode': 'navigate',
+      'sec-fetch-site': 'none',
+      'sec-fetch-user': '?1',
+      'upgrade-insecure-requests': '1',
+      ...(cookieHeader ? { cookie: cookieHeader } : {}),
     };
 
     const doFetch = async (dispatcher?: Dispatcher) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        return await undiciFetch(targetUrl, {
+        const resp = await undiciFetch(targetUrl, {
           method: 'GET',
           headers,
           redirect: 'follow',
           signal: controller.signal,
           ...(dispatcher ? { dispatcher } : {}),
         });
+        const finalHost = (() => {
+          try {
+            return new URL(resp.url || targetUrl).hostname;
+          } catch {
+            return parsedTarget.hostname;
+          }
+        })();
+        this.storeResponseCookies(finalHost, resp.headers as unknown as { getSetCookie?: () => string[]; get: (k: string) => string | null });
+        return resp;
       } finally {
         clearTimeout(timer);
       }

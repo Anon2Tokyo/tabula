@@ -1264,7 +1264,7 @@ export const App: React.FC = () => {
         <div className="tabula-toolbar-group">
           <span className="tabula-brand">
             <Sparkles size={15} color="#60a5fa" />
-            Tabula
+            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.5</span>
           </span>
 
           <select
