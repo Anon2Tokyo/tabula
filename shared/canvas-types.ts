@@ -94,12 +94,20 @@ export interface TabulaCanvasDocument {
   tabula?: TabulaDocumentMeta;
 }
 
+export type SearchEngineId = 'google' | 'bing';
+
+export interface TabulaSettings {
+  searchEngine: SearchEngineId;
+  upstreamProxy: string; // e.g. "http://127.0.0.1:7890", or "" / "none" for direct
+}
+
 export interface CanvasSnapshotPayload {
   workspace: string;
   dataDir: string;
   filePath: string;
   proxyOrigin: string;
   workspaces: string[];
+  settings: TabulaSettings;
   document: TabulaCanvasDocument;
 }
 

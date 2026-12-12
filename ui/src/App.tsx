@@ -26,6 +26,7 @@ import {
   Minimize2,
   Search,
   Send,
+  Settings,
   Sparkles,
   StickyNote,
   Trash2,
@@ -36,9 +37,11 @@ import type {
   CanvasSnapshotPayload,
   ExtractedPage,
   LinkCanvasNode,
+  SearchEngineId,
   TabulaBookmark,
   TabulaCanvasDocument,
   TabulaCanvasNode,
+  TabulaSettings,
 } from '../../shared/canvas-types.js';
 import { resolveUrlOrSearch } from '../../shared/url-utils.js';
 import {
@@ -63,6 +66,13 @@ type OmniBarState =
   | { mode: 'replace'; nodeId: string }
   | null;
 
+interface DraggedLinkPayload {
+  url: string;
+  title?: string;
+  sourceNodeId?: string;
+  isImage?: boolean;
+}
+
 function toFileUri(filePath: string): string {
   if (filePath.startsWith('file://')) return filePath;
   const normalized = filePath.replace(/\\/g, '/');
@@ -86,6 +96,17 @@ export const App: React.FC = () => {
   const [bookmarks, setBookmarks] = useState<TabulaBookmark[]>([]);
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [proxyOrigin, setProxyOrigin] = useState('');
+  const [settings, setSettings] = useState<TabulaSettings>({
+    searchEngine: 'google',
+    upstreamProxy: 'http://127.0.0.1:7890',
+  });
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsEngineDraft, setSettingsEngineDraft] = useState<SearchEngineId>('google');
+  const [settingsProxyDraft, setSettingsProxyDraft] = useState('http://127.0.0.1:7890');
+
+  const [isInteracting, setIsInteracting] = useState(false);
+  const [draggingLink, setDraggingLink] = useState<DraggedLinkPayload | null>(null);
+
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<string | null>(null);
 
@@ -106,9 +127,11 @@ export const App: React.FC = () => {
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const hoveredNodeIdRef = useRef<string | null>(null);
+  const draggingLinkRef = useRef<DraggedLinkPayload | null>(null);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const bookmarksRef = useRef(bookmarks);
+  const settingsRef = useRef(settings);
   const workspaceRef = useRef(workspace);
   const proxyOriginRef = useRef(proxyOrigin);
   const focusedNodeIdRef = useRef(focusedNodeId);
@@ -116,6 +139,7 @@ export const App: React.FC = () => {
   nodesRef.current = nodes;
   edgesRef.current = edges;
   bookmarksRef.current = bookmarks;
+  settingsRef.current = settings;
   workspaceRef.current = workspace;
   proxyOriginRef.current = proxyOrigin;
   focusedNodeIdRef.current = focusedNodeId;
@@ -213,8 +237,8 @@ export const App: React.FC = () => {
   );
 
   const isBookmarked = useCallback(
-    (url: string) => bookmarks.some((b) => b.url === url),
-    [bookmarks],
+    (url: string) => bookmarksRef.current.some((b) => b.url === url),
+    [],
   );
 
   const getActiveLinkNode = useCallback(
@@ -254,6 +278,7 @@ export const App: React.FC = () => {
   const callbacks = useMemo<TabulaNodeCallbacks>(
     () => ({
       proxyOrigin,
+      searchEngine: settings.searchEngine,
       onUpdateNode: (id, updater) => {
         setNodes((prev) => {
           const next = prev.map((n) =>
@@ -363,6 +388,9 @@ export const App: React.FC = () => {
       },
       onToggleBookmark: toggleBookmark,
       isBookmarked,
+      onSetInteracting: (interacting) => {
+        setIsInteracting(interacting);
+      },
     }),
     [
       app,
@@ -372,19 +400,22 @@ export const App: React.FC = () => {
       scheduleSave,
       setEdges,
       setNodes,
+      settings.searchEngine,
       showToast,
       toggleBookmark,
     ],
   );
 
   const spawnWebpageCard = useCallback(
-    (rawInput: string, customTitle?: string) => {
-      const resolved = resolveUrlOrSearch(rawInput);
-      const center = screenToFlowPosition({
-        x: window.innerWidth / 2,
-        y: window.innerHeight / 2,
-      });
-      const jitter = (nodesRef.current.length % 5) * 24;
+    (rawInput: string, customTitle?: string, pos?: { x: number; y: number }) => {
+      const resolved = resolveUrlOrSearch(rawInput, settingsRef.current.searchEngine);
+      const center =
+        pos ??
+        screenToFlowPosition({
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 2,
+        });
+      const jitter = pos ? 0 : (nodesRef.current.length % 5) * 24;
       const created: LinkCanvasNode = {
         id: `web-${Date.now().toString(36)}`,
         type: 'link',
@@ -458,6 +489,11 @@ export const App: React.FC = () => {
     setWorkspace(snapshot.workspace);
     setWorkspaces(snapshot.workspaces);
     setProxyOrigin(snapshot.proxyOrigin);
+    if (snapshot.settings) {
+      setSettings(snapshot.settings);
+      setSettingsEngineDraft(snapshot.settings.searchEngine);
+      setSettingsProxyDraft(snapshot.settings.upstreamProxy);
+    }
     applyDocument(snapshot.document, snapshot.proxyOrigin);
     window.setTimeout(() => void fitView({ padding: 0.16, duration: 220 }), 60);
   };
@@ -514,7 +550,7 @@ export const App: React.FC = () => {
     return () => source.close();
   }, [proxyOrigin, workspace, applyDocument]);
 
-  // Global Tabula spatial-browser keyboard shortcuts
+  // Global Tabula spatial-browser keyboard shortcuts (Windows Ctrl + macOS ⌘)
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       const mod = ev.metaKey || ev.ctrlKey;
@@ -554,6 +590,10 @@ export const App: React.FC = () => {
           setOmniBar(null);
           return;
         }
+        if (showSettings) {
+          setShowSettings(false);
+          return;
+        }
         if (showBookmarks) {
           setShowBookmarks(false);
           return;
@@ -564,7 +604,13 @@ export const App: React.FC = () => {
         }
       }
 
-      if (ev.code === 'Space' && !isEditableElement(ev.target) && !omniBar && !modalKind) {
+      if (
+        ev.code === 'Space' &&
+        !isEditableElement(ev.target) &&
+        !omniBar &&
+        !modalKind &&
+        !showSettings
+      ) {
         if (focusedNodeIdRef.current) {
           ev.preventDefault();
           setFocusedNodeId(null);
@@ -593,11 +639,12 @@ export const App: React.FC = () => {
     openNewOmniBar,
     openReplaceOmniBar,
     showBookmarks,
+    showSettings,
     showToast,
     toggleBookmark,
   ]);
 
-  // Listen to postMessage from proxied iframes (Option+Click / 0.5s Hold / Shortcuts)
+  // Listen to postMessage from proxied iframes (Drag Link Start/End, Alt+Click, Shortcuts)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = event.data as
@@ -608,9 +655,28 @@ export const App: React.FC = () => {
             url?: string;
             title?: string;
             side?: 'left' | 'right';
+            isImage?: boolean;
           }
         | undefined;
       if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'TABULA_LINK_DRAG_START' && msg.url) {
+        const payload: DraggedLinkPayload = {
+          url: msg.url,
+          title: msg.title,
+          sourceNodeId: msg.sourceNodeId,
+          isImage: msg.isImage,
+        };
+        draggingLinkRef.current = payload;
+        setDraggingLink(payload);
+        return;
+      }
+
+      if (msg.type === 'TABULA_LINK_DRAG_END') {
+        draggingLinkRef.current = null;
+        setDraggingLink(null);
+        return;
+      }
 
       if (msg.type === 'TABULA_SHORTCUT') {
         if (msg.action === 'new-tab') openNewOmniBar();
@@ -687,6 +753,135 @@ export const App: React.FC = () => {
     toggleBookmark,
   ]);
 
+  const handleCanvasDragOver = (ev: React.DragEvent) => {
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'link';
+    }
+  };
+
+  const handleCanvasDrop = async (ev: React.DragEvent) => {
+    ev.preventDefault();
+
+    let payload: DraggedLinkPayload | null = null;
+    try {
+      const rawJson = ev.dataTransfer?.getData('application/x-tabula-link');
+      if (rawJson) {
+        payload = JSON.parse(rawJson) as DraggedLinkPayload;
+      }
+    } catch {
+      // Fall through
+    }
+
+    if (!payload && draggingLinkRef.current) {
+      payload = draggingLinkRef.current;
+    }
+
+    if (!payload) {
+      const uriList =
+        ev.dataTransfer?.getData('text/uri-list') || ev.dataTransfer?.getData('text/plain') || '';
+      const firstLine = uriList
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l && !l.startsWith('#'));
+      if (firstLine && /^https?:\/\//i.test(firstLine)) {
+        payload = { url: firstLine, title: firstLine };
+      }
+    }
+
+    draggingLinkRef.current = null;
+    setDraggingLink(null);
+
+    if (!payload || !payload.url) return;
+
+    const dropPos = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+    const targetX = Math.round(dropPos.x - 260);
+    const targetY = Math.round(dropPos.y - 180);
+
+    if (payload.sourceNodeId && app) {
+      const sourceNode = nodesRef.current.find((n) => n.id === payload!.sourceNodeId);
+      const sourceCenterX = sourceNode
+        ? sourceNode.position.x + ((sourceNode.measured?.width ?? sourceNode.data.canvasNode.width) / 2)
+        : dropPos.x - 1;
+      const side: 'left' | 'right' = dropPos.x < sourceCenterX ? 'left' : 'right';
+
+      try {
+        const res = await app.callServerTool({
+          name: 'app_open_child_webpage',
+          arguments: {
+            url: payload.url,
+            title: payload.title,
+            source_node_id: payload.sourceNodeId,
+            side,
+            x: targetX,
+            y: targetY,
+            workspace_name: workspaceRef.current,
+          },
+        });
+        const sc = res.structuredContent as { document?: TabulaCanvasDocument } | undefined;
+        if (sc?.document) {
+          applyDocument(sc.document);
+          showToast(`Created linked node: ${payload.title || payload.url}`);
+          return;
+        }
+      } catch {
+        // Fallback to local spawn below
+      }
+    }
+
+    spawnWebpageCard(payload.url, payload.title, { x: dropPos.x, y: dropPos.y });
+  };
+
+  const handleSaveSettings = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    const next: TabulaSettings = {
+      searchEngine: settingsEngineDraft,
+      upstreamProxy: settingsProxyDraft.trim(),
+    };
+    setSettings(next);
+    setShowSettings(false);
+
+    if (app) {
+      try {
+        const res = await app.callServerTool({
+          name: 'app_update_settings',
+          arguments: {
+            searchEngine: next.searchEngine,
+            upstreamProxy: next.upstreamProxy,
+          },
+        });
+        const sc = res.structuredContent as { settings?: TabulaSettings } | undefined;
+        if (sc?.settings) {
+          setSettings(sc.settings);
+        }
+      } catch {
+        // Ignore if disconnected
+      }
+    }
+
+    showToast(
+      `Saved: ${next.searchEngine === 'google' ? 'Google' : 'Bing (Edge)'} · Proxy: ${next.upstreamProxy || 'Direct'}`,
+    );
+  };
+
+  const handleQuickToggleEngine = async () => {
+    const nextEngine: SearchEngineId = settings.searchEngine === 'google' ? 'bing' : 'google';
+    const next: TabulaSettings = { ...settings, searchEngine: nextEngine };
+    setSettings(next);
+    setSettingsEngineDraft(nextEngine);
+    if (app) {
+      try {
+        await app.callServerTool({
+          name: 'app_update_settings',
+          arguments: { searchEngine: nextEngine },
+        });
+      } catch {
+        // Ignore
+      }
+    }
+    showToast(`Search engine: ${nextEngine === 'google' ? 'Google' : 'Bing (Edge)'}`);
+  };
+
   const focusedFlowNode = useMemo(
     () => (focusedNodeId ? nodes.find((n) => n.id === focusedNodeId) ?? null : null),
     [focusedNodeId, nodes],
@@ -711,7 +906,7 @@ export const App: React.FC = () => {
     }
 
     if (omniBar?.mode === 'replace') {
-      const resolved = resolveUrlOrSearch(raw);
+      const resolved = resolveUrlOrSearch(raw, settings.searchEngine);
       callbacks.onUpdateNode(omniBar.nodeId, (prev) =>
         prev.type === 'link'
           ? {
@@ -932,7 +1127,7 @@ export const App: React.FC = () => {
   }, [focusedLinkNode]);
 
   return (
-    <div className="tabula-shell">
+    <div className={`tabula-shell ${isInteracting ? 'is-interacting' : ''}`}>
       <div className="tabula-toolbar">
         <div className="tabula-toolbar-group">
           <span className="tabula-brand">
@@ -957,7 +1152,7 @@ export const App: React.FC = () => {
             type="button"
             className="tabula-btn tabula-btn-primary"
             onClick={openNewOmniBar}
-            title="Open URL or search (Ctrl/⌘ + T)"
+            title="Open URL or search (Win: Ctrl+T / Mac: ⌘T)"
           >
             <Search size={13} />
             Open / Search
@@ -985,7 +1180,7 @@ export const App: React.FC = () => {
             type="button"
             className="tabula-btn"
             onClick={() => setShowBookmarks((v) => !v)}
-            title="Bookmarks (Ctrl/⌘ + D to add)"
+            title="Bookmarks (Win: Ctrl+D / Mac: ⌘D to add)"
           >
             <Bookmark size={13} />
             Bookmarks ({bookmarks.length})
@@ -1003,6 +1198,30 @@ export const App: React.FC = () => {
         </div>
 
         <div className="tabula-toolbar-group">
+          <button
+            type="button"
+            className="tabula-btn"
+            onClick={() => void handleQuickToggleEngine()}
+            title="Click to switch default search engine (Google / Bing Edge)"
+          >
+            <Globe size={13} />
+            {settings.searchEngine === 'google' ? 'Google' : 'Bing (Edge)'}
+          </button>
+
+          <button
+            type="button"
+            className="tabula-btn"
+            onClick={() => {
+              setSettingsEngineDraft(settings.searchEngine);
+              setSettingsProxyDraft(settings.upstreamProxy);
+              setShowSettings(true);
+            }}
+            title="Search engine & local proxy settings"
+          >
+            <Settings size={13} />
+            Proxy
+          </button>
+
           {canUpdateContext && (
             <button
               type="button"
@@ -1035,17 +1254,25 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      <div className="tabula-canvas-wrap">
+      <div
+        className="tabula-canvas-wrap"
+        onDragOver={handleCanvasDragOver}
+        onDrop={(e) => void handleCanvasDrop(e)}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
+          onNodeDragStart={() => setIsInteracting(true)}
+          onNodeDragStop={() => setIsInteracting(false)}
+          onMoveStart={() => setIsInteracting(true)}
+          onMoveEnd={() => setIsInteracting(false)}
           onNodesChange={(changes) => {
             onNodesChange(changes);
             const hasPersistentChange = changes.some(
               (c) =>
-                (c.type === 'position' && !c.dragging) ||
-                c.type === 'dimensions' ||
+                (c.type === 'position' && c.dragging === false) ||
+                (c.type === 'dimensions' && c.resizing === false) ||
                 c.type === 'remove' ||
                 c.type === 'select',
             );
@@ -1070,25 +1297,31 @@ export const App: React.FC = () => {
           <MiniMap pannable zoomable />
         </ReactFlow>
 
+        {draggingLink && (
+          <div className="tabula-drag-banner">
+            Drop anywhere on canvas to open "{draggingLink.title || draggingLink.url}" as a linked node
+          </div>
+        )}
+
         {!focusedLinkNode && (
           <div className="tabula-shortcut-bar">
             <span>
-              <span className="tabula-kbd">⌘T</span>Open/Search
+              <span className="tabula-kbd">Ctrl / ⌘ + T</span>Open/Search
             </span>
             <span>
-              <span className="tabula-kbd">⌘L</span>Replace URL
+              <span className="tabula-kbd">Ctrl / ⌘ + L</span>Replace URL
             </span>
             <span>
-              <span className="tabula-kbd">⌘D</span>Bookmark
+              <span className="tabula-kbd">Ctrl / ⌘ + D</span>Bookmark
             </span>
             <span>
-              <span className="tabula-kbd">⇧⌘C</span>Copy URL
+              <span className="tabula-kbd">Shift + Ctrl / ⌘ + C</span>Copy URL
             </span>
             <span>
-              <span className="tabula-kbd">Hover+Space</span>Focus
+              <span className="tabula-kbd">Hover + Space</span>Focus
             </span>
             <span>
-              <span className="tabula-kbd">Hover Link → ↗ Node</span> / <span className="tabula-kbd">Alt+Click</span>Pull Out Node
+              <span className="tabula-kbd">Drag Link Out</span>New Linked Node
             </span>
           </div>
         )}
@@ -1106,12 +1339,12 @@ export const App: React.FC = () => {
             >
               <strong style={{ fontSize: 12 }}>Bookmarks</strong>
               <span style={{ fontSize: 11, color: 'var(--tabula-text-muted)' }}>
-                ⌘D on any frame
+                Ctrl/⌘+D on any frame
               </span>
             </div>
             {bookmarks.length === 0 ? (
               <div style={{ padding: 10, color: 'var(--tabula-text-muted)', fontSize: 12 }}>
-                No bookmarks yet. Press Ctrl/⌘+D while hovering a webpage frame.
+                No bookmarks yet. Press Ctrl+D (Windows) or ⌘D (Mac) while hovering a webpage frame.
               </div>
             ) : (
               bookmarks.map((bm) => (
@@ -1160,7 +1393,7 @@ export const App: React.FC = () => {
                 style={{ flex: 1, display: 'flex' }}
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const resolved = resolveUrlOrSearch(focusUrlDraft);
+                  const resolved = resolveUrlOrSearch(focusUrlDraft, settings.searchEngine);
                   setFocusUrlDraft(resolved.url);
                   callbacks.onUpdateNode(focusedLinkNode.id, (prev) =>
                     prev.type === 'link'
@@ -1226,7 +1459,7 @@ export const App: React.FC = () => {
                 type="button"
                 className="tabula-btn"
                 onClick={() => void copyNodeUrl(focusedLinkNode.id)}
-                title="Copy URL (⇧⌘C)"
+                title="Copy URL (Shift+Ctrl/⌘+C)"
               >
                 <Copy size={13} />
               </button>
@@ -1278,7 +1511,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Spotlight OmniBar (Ctrl/Cmd+T or Ctrl/Cmd+L) */}
+        {/* Spotlight OmniBar (Ctrl/⌘+T or Ctrl/⌘+L) */}
         {omniBar && (
           <div className="tabula-omnibar-backdrop" onClick={() => setOmniBar(null)}>
             <form
@@ -1294,12 +1527,14 @@ export const App: React.FC = () => {
                   onChange={(e) => setOmniValue(e.target.value)}
                   placeholder={
                     omniBar.mode === 'replace'
-                      ? 'Replace frame URL or enter search terms...'
-                      : 'Enter URL (e.g. wikipedia.org) or Google search...'
+                      ? `Replace URL or search with ${settings.searchEngine === 'google' ? 'Google' : 'Bing (Edge)'}...`
+                      : `Enter URL (e.g. wikipedia.org) or search with ${settings.searchEngine === 'google' ? 'Google' : 'Bing (Edge)'}...`
                   }
                   autoFocus
                 />
-                <span className="tabula-badge">Enter</span>
+                <span className="tabula-badge">
+                  {settings.searchEngine === 'google' ? 'Google' : 'Bing (Edge)'}
+                </span>
               </div>
 
               {omniBar.mode === 'new' && filteredBookmarks.length > 0 && (
@@ -1334,6 +1569,56 @@ export const App: React.FC = () => {
                   ))}
                 </div>
               )}
+            </form>
+          </div>
+        )}
+
+        {/* Settings Modal (Search Engine + Custom Local Proxy) */}
+        {showSettings && (
+          <div className="tabula-modal-backdrop" onClick={() => setShowSettings(false)}>
+            <form
+              className="tabula-modal"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => void handleSaveSettings(e)}
+            >
+              <strong style={{ fontSize: 14 }}>Tabula Settings</strong>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ color: 'var(--tabula-text-muted)' }}>Default Search Engine</span>
+                <select
+                  className="tabula-select"
+                  value={settingsEngineDraft}
+                  onChange={(e) => setSettingsEngineDraft(e.target.value as SearchEngineId)}
+                >
+                  <option value="google">Google (requires proxy in restricted networks)</option>
+                  <option value="bing">Bing / Edge (direct connection friendly)</option>
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ color: 'var(--tabula-text-muted)' }}>
+                  Local Upstream Proxy (leave empty for direct connection)
+                </span>
+                <input
+                  className="tabula-input"
+                  value={settingsProxyDraft}
+                  onChange={(e) => setSettingsProxyDraft(e.target.value)}
+                  placeholder="http://127.0.0.1:7890"
+                />
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="tabula-btn"
+                  onClick={() => setShowSettings(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="tabula-btn tabula-btn-primary">
+                  Save & Apply Live
+                </button>
+              </div>
             </form>
           </div>
         )}

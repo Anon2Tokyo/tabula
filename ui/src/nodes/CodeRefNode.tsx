@@ -22,8 +22,10 @@ export const CodeRefNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         minWidth={280}
         minHeight={160}
         isVisible={selected}
+        onResizeStart={() => callbacks.onSetInteracting(true)}
+        onResizeEnd={() => callbacks.onSetInteracting(false)}
         lineStyle={{ borderColor: '#10b981' }}
-        handleStyle={{ width: 8, height: 8, background: '#10b981' }}
+        handleStyle={{ width: 10, height: 10, background: '#10b981', borderRadius: 3 }}
       />
       <Handle id="left-target" type="target" position={Position.Left} />
       <Handle id="left-source" type="source" position={Position.Left} />

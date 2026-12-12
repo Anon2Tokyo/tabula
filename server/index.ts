@@ -92,9 +92,10 @@ export async function createTabulaRuntime(options?: {
   port?: number;
 }) {
   const store = new CanvasStore(options?.dataDir);
+  const initialSettings = store.getSettings();
   const preferredPort =
     options?.port ?? Number(process.env.TABULA_PROXY_PORT || 17891);
-  const proxy = new LocalProxyServer(preferredPort);
+  const proxy = new LocalProxyServer(preferredPort, initialSettings.upstreamProxy);
   const proxyOrigin = await proxy.start();
 
   // Track latest user selection per workspace (reported by UI via app_save_canvas)
@@ -113,6 +114,7 @@ export async function createTabulaRuntime(options?: {
       filePath: store.getFilePath(clean),
       proxyOrigin,
       workspaces: store.listWorkspaces(),
+      settings: store.getSettings(),
       document: doc,
     };
   };
@@ -634,12 +636,14 @@ export async function createTabulaRuntime(options?: {
     'app_open_child_webpage',
     {
       title: 'Open Child Webpage (App)',
-      description: 'Internal app tool to spawn a linked child webpage card when a user extracts a link from an iframe.',
+      description: 'Internal app tool to spawn a linked child webpage card when a user drags a link out of an iframe onto the canvas.',
       inputSchema: {
         url: z.string().url(),
         title: z.string().optional(),
         source_node_id: z.string().optional(),
         side: z.enum(['left', 'right']).optional(),
+        x: z.number().optional(),
+        y: z.number().optional(),
         workspace_name: z.string().optional(),
       },
       _meta: APP_ONLY_META,
@@ -651,6 +655,8 @@ export async function createTabulaRuntime(options?: {
         title: args.title,
         parentNodeId: args.source_node_id,
         side: args.side ?? 'right',
+        x: args.x,
+        y: args.y,
       });
       return {
         content: [{ type: 'text', text: `Opened child webpage ${node.id}` }],
@@ -659,6 +665,30 @@ export async function createTabulaRuntime(options?: {
           edge,
           document: doc,
         },
+      };
+    },
+  );
+
+  server.registerTool(
+    'app_update_settings',
+    {
+      title: 'Update Tabula Settings (App)',
+      description: 'Internal app tool to update search engine (google/bing) and upstream HTTP proxy live.',
+      inputSchema: {
+        searchEngine: z.enum(['google', 'bing']).optional(),
+        upstreamProxy: z.string().optional(),
+      },
+      _meta: APP_ONLY_META,
+    },
+    async (args) => {
+      const saved = store.saveSettings({
+        searchEngine: args.searchEngine,
+        upstreamProxy: args.upstreamProxy,
+      });
+      proxy.setUpstreamProxy(saved.upstreamProxy);
+      return {
+        content: [{ type: 'text', text: `Updated settings (engine: ${saved.searchEngine})` }],
+        structuredContent: { settings: saved },
       };
     },
   );

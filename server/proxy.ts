@@ -167,161 +167,50 @@ function buildInjectedBridgeScript(
     });
   }
 
-  // Hover pill: hovering any link shows a subtle floating "+↗" pill to pull the link out as a connected node
-  var hoverPill = null;
-  var hoverHideTimer = null;
-  var activeHoverTarget = null;
-
-  function ensureHoverPill() {
-    if (hoverPill) return hoverPill;
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = '↗ Node';
-    btn.title = 'Pull link out as a new connected canvas node';
-    btn.style.cssText =
-      'position:fixed;z-index:2147483647;display:none;align-items:center;gap:3px;' +
-      'padding:2px 7px;border-radius:999px;border:1px solid rgba(59,130,246,0.55);' +
-      'background:rgba(15,23,42,0.92);color:#e0f2fe;font:600 11px/1.4 system-ui,sans-serif;' +
-      'cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.32);user-select:none;';
-    btn.addEventListener('mouseenter', function () {
-      if (hoverHideTimer) { clearTimeout(hoverHideTimer); hoverHideTimer = null; }
-    });
-    btn.addEventListener('mouseleave', function () {
-      scheduleHidePill();
-    });
-    btn.addEventListener('mousedown', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-    });
-    btn.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (!activeHoverTarget) return;
-      spawnLinkAsNode(activeHoverTarget.url, activeHoverTarget.title, activeHoverTarget.side, false);
-      btn.style.display = 'none';
-    });
-    document.documentElement.appendChild(btn);
-    hoverPill = btn;
-    return btn;
-  }
-
-  function scheduleHidePill() {
-    if (hoverHideTimer) clearTimeout(hoverHideTimer);
-    hoverHideTimer = setTimeout(function () {
-      if (hoverPill) hoverPill.style.display = 'none';
-      activeHoverTarget = null;
-    }, 260);
-  }
-
-  document.addEventListener('mouseover', function (ev) {
-    var hit = findLinkOrImage(ev.target);
-    if (!hit || hit.kind !== 'link') return;
-    if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
-    var absUrl = resolveUrl(hit.href);
-    if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
-    if (hoverHideTimer) { clearTimeout(hoverHideTimer); hoverHideTimer = null; }
-    var rect = hit.el.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) return;
-    var pill = ensureHoverPill();
-    var left = Math.min(window.innerWidth - 76, Math.max(6, rect.right + 4));
-    var top = Math.max(6, rect.top - 4);
-    pill.style.left = left + 'px';
-    pill.style.top = top + 'px';
-    pill.style.display = 'inline-flex';
-    activeHoverTarget = {
-      url: absUrl,
-      title: (hit.el.textContent || '').trim().slice(0, 120) || absUrl,
-      side: pickSideForRect(rect)
-    };
-  }, true);
-
-  document.addEventListener('mouseout', function (ev) {
-    if (hoverPill && (ev.relatedTarget === hoverPill || hoverPill.contains(ev.relatedTarget))) return;
-    var hit = findLinkOrImage(ev.target);
-    if (hit && hit.kind === 'link') {
-      scheduleHidePill();
-    }
-  }, true);
-
-  // Click and hold (0.5s) an image or link to pull it out as a new connected frame
-  var holdTimer = null;
-  var holdRing = null;
-  var holdStartX = 0;
-  var holdStartY = 0;
-  var suppressNextClick = false;
-
-  function clearHold() {
-    if (holdTimer) {
-      clearTimeout(holdTimer);
-      holdTimer = null;
-    }
-    if (holdRing && holdRing.parentNode) {
-      holdRing.parentNode.removeChild(holdRing);
-    }
-    holdRing = null;
-  }
-
-  function showHoldRing(x, y) {
-    clearHold();
-    var div = document.createElement('div');
-    div.style.cssText =
-      'position:fixed;z-index:2147483647;pointer-events:none;width:28px;height:28px;' +
-      'left:' + (x - 14) + 'px;top:' + (y - 14) + 'px;border-radius:50%;' +
-      'border:2.5px solid rgba(59,130,246,0.95);background:rgba(59,130,246,0.18);' +
-      'transform:scale(0.35);transition:transform ' + HOLD_MS + 'ms linear;box-sizing:border-box;';
-    document.documentElement.appendChild(div);
-    holdRing = div;
-    requestAnimationFrame(function () {
-      if (holdRing) holdRing.style.transform = 'scale(1.15)';
-    });
-  }
-
-  document.addEventListener('pointerdown', function (ev) {
-    if (ev.button !== 0) return;
-    if (hoverPill && (ev.target === hoverPill || hoverPill.contains(ev.target))) return;
+  // Native drag-and-drop: drag any link or image out of the webpage onto the canvas to create a linked node
+  document.addEventListener('dragstart', function (ev) {
     var hit = findLinkOrImage(ev.target);
     if (!hit) return;
     if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
     var absUrl = resolveUrl(hit.href);
     if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
 
-    holdStartX = ev.clientX;
-    holdStartY = ev.clientY;
-    var side = pickSideForRect(hit.el.getBoundingClientRect());
-    showHoldRing(ev.clientX, ev.clientY);
+    var title =
+      hit.kind === 'image'
+        ? (hit.el.alt || 'Image').slice(0, 120)
+        : ((hit.el.textContent || '').trim().slice(0, 120) || absUrl);
 
-    holdTimer = setTimeout(function () {
-      suppressNextClick = true;
-      clearHold();
-      var title =
-        hit.kind === 'image'
-          ? (hit.el.alt || 'Image').slice(0, 120)
-          : ((hit.el.textContent || '').trim().slice(0, 120) || absUrl);
-      spawnLinkAsNode(absUrl, title, side, hit.kind === 'image');
-      setTimeout(function () { suppressNextClick = false; }, 350);
-    }, HOLD_MS);
+    var payload = {
+      url: absUrl,
+      title: title,
+      sourceNodeId: SOURCE_NODE_ID,
+      isImage: hit.kind === 'image'
+    };
+
+    try {
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'copyLink';
+        ev.dataTransfer.setData('application/x-tabula-link', JSON.stringify(payload));
+        ev.dataTransfer.setData('text/uri-list', absUrl);
+        ev.dataTransfer.setData('text/plain', absUrl);
+      }
+    } catch (_) {}
+
+    postToParent({
+      type: 'TABULA_LINK_DRAG_START',
+      sourceNodeId: SOURCE_NODE_ID,
+      url: absUrl,
+      title: title,
+      isImage: hit.kind === 'image'
+    });
   }, true);
 
-  document.addEventListener('pointermove', function (ev) {
-    if (!holdTimer) return;
-    if (Math.hypot(ev.clientX - holdStartX, ev.clientY - holdStartY) > 10) {
-      clearHold();
-    }
+  document.addEventListener('dragend', function () {
+    postToParent({ type: 'TABULA_LINK_DRAG_END', sourceNodeId: SOURCE_NODE_ID });
   }, true);
 
-  document.addEventListener('pointerup', clearHold, true);
-  document.addEventListener('pointercancel', clearHold, true);
-
-  // Option/Alt+click, Ctrl/Cmd+click, Shift+click, middle-click, or target=_blank -> new frame
+  // Normal click stays inside this frame; only Alt/Option+Click or middle-click spawns a new node
   document.addEventListener('click', function (ev) {
-    if (hoverPill && (ev.target === hoverPill || hoverPill.contains(ev.target))) return;
-    if (suppressNextClick) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      suppressNextClick = false;
-      return;
-    }
-
     var target = ev.target;
     while (target && target.tagName !== 'A') {
       target = target.parentElement;
@@ -333,13 +222,7 @@ function buildInjectedBridgeScript(
     var absUrl = resolveUrl(rawHref);
     if (!absUrl || (!absUrl.startsWith('http://') && !absUrl.startsWith('https://'))) return;
 
-    var wantsChildNode =
-      target.getAttribute('target') === '_blank' ||
-      ev.altKey ||
-      ev.ctrlKey ||
-      ev.metaKey ||
-      ev.shiftKey ||
-      ev.button === 1;
+    var wantsChildNode = ev.altKey || ev.button === 1;
 
     ev.preventDefault();
     ev.stopPropagation();
@@ -459,26 +342,44 @@ export class LocalProxyServer {
   private port = 0;
   private readonly sseClients = new Map<http.ServerResponse, string>();
   private readonly extractCache = new Map<string, CacheEntry>();
-  private readonly proxyDispatcher: Dispatcher | undefined;
+  private proxyDispatcher: Dispatcher | undefined;
+  private upstreamProxyUrl = '';
 
-  constructor(private readonly preferredPort = 17891) {
+  constructor(
+    private readonly preferredPort = 17891,
+    initialUpstreamProxy?: string,
+  ) {
     const configuredProxy =
-      process.env.TABULA_UPSTREAM_PROXY ??
-      process.env.HTTPS_PROXY ??
-      process.env.HTTP_PROXY ??
-      (process.platform === 'win32' ? 'http://127.0.0.1:7890' : '');
+      initialUpstreamProxy !== undefined
+        ? initialUpstreamProxy
+        : (process.env.TABULA_UPSTREAM_PROXY ??
+          process.env.HTTPS_PROXY ??
+          process.env.HTTP_PROXY ??
+          (process.platform === 'win32' ? 'http://127.0.0.1:7890' : ''));
 
-    if (configuredProxy && configuredProxy.toLowerCase() !== 'none') {
-      try {
-        this.proxyDispatcher = new ProxyAgent(configuredProxy);
-      } catch {
-        this.proxyDispatcher = undefined;
-      }
-    }
+    this.setUpstreamProxy(configuredProxy);
 
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
+  }
+
+  public setUpstreamProxy(rawProxy: string): void {
+    const trimmed = (rawProxy || '').trim();
+    this.upstreamProxyUrl = trimmed;
+    if (!trimmed || trimmed.toLowerCase() === 'none') {
+      this.proxyDispatcher = undefined;
+      return;
+    }
+    try {
+      this.proxyDispatcher = new ProxyAgent(trimmed);
+    } catch {
+      this.proxyDispatcher = undefined;
+    }
+  }
+
+  public getUpstreamProxy(): string {
+    return this.upstreamProxyUrl;
   }
 
   public get origin(): string {

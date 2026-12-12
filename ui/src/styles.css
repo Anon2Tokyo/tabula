@@ -232,6 +232,26 @@ body,
   background: #ffffff;
 }
 
+.tabula-shell.is-interacting .tabula-iframe {
+  pointer-events: none !important;
+}
+
+.tabula-drag-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.92);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  z-index: 65;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.4);
+}
+
 .tabula-reader {
   width: 100%;
   height: 100%;

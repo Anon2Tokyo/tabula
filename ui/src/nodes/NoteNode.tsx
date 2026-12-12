@@ -39,8 +39,10 @@ export const NoteNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         minWidth={220}
         minHeight={140}
         isVisible={selected}
+        onResizeStart={() => callbacks.onSetInteracting(true)}
+        onResizeEnd={() => callbacks.onSetInteracting(false)}
         lineStyle={{ borderColor: accent }}
-        handleStyle={{ width: 8, height: 8, background: accent }}
+        handleStyle={{ width: 10, height: 10, background: accent, borderRadius: 3 }}
       />
       <Handle id="left-target" type="target" position={Position.Left} />
       <Handle id="left-source" type="source" position={Position.Left} />

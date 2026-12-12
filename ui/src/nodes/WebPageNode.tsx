@@ -92,7 +92,7 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
     ev.preventDefault();
     const trimmed = urlDraft.trim();
     if (!trimmed) return;
-    const resolved = resolveUrlOrSearch(trimmed);
+    const resolved = resolveUrlOrSearch(trimmed, callbacks.searchEngine);
     setUrlDraft(resolved.url);
     callbacks.onUpdateNode(id, (prev) =>
       prev.type === 'link'
@@ -157,8 +157,10 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
         minWidth={300}
         minHeight={220}
         isVisible={selected}
+        onResizeStart={() => callbacks.onSetInteracting(true)}
+        onResizeEnd={() => callbacks.onSetInteracting(false)}
         lineStyle={{ borderColor: '#3b82f6' }}
-        handleStyle={{ width: 8, height: 8, background: '#3b82f6' }}
+        handleStyle={{ width: 10, height: 10, background: '#3b82f6', borderRadius: 3 }}
       />
       <Handle id="left-target" type="target" position={Position.Left} />
       <Handle id="left-source" type="source" position={Position.Left} />

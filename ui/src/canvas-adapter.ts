@@ -1,5 +1,6 @@
 import { MarkerType, type Edge, type Node } from '@xyflow/react';
 import type {
+  SearchEngineId,
   TabulaCanvasDocument,
   TabulaCanvasEdge,
   TabulaCanvasNode,
@@ -7,6 +8,7 @@ import type {
 
 export interface TabulaNodeCallbacks {
   proxyOrigin: string;
+  searchEngine: SearchEngineId;
   onUpdateNode: (id: string, updater: (node: TabulaCanvasNode) => TabulaCanvasNode) => void;
   onDeleteNode: (id: string) => void;
   onExtractPage: (id: string, url: string, forceRefresh?: boolean) => Promise<void>;
@@ -16,6 +18,7 @@ export interface TabulaNodeCallbacks {
   onHoverNode: (id: string | null) => void;
   onToggleBookmark: (url: string, title: string) => void;
   isBookmarked: (url: string) => boolean;
+  onSetInteracting: (interacting: boolean) => void;
 }
 
 export interface TabulaFlowNodeData extends Record<string, unknown> {

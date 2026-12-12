@@ -11,6 +11,7 @@ import type {
   TabulaCanvasDocument,
   TabulaCanvasEdge,
   TabulaCanvasNode,
+  TabulaSettings,
   TextCanvasNode,
 } from '../shared/canvas-types.js';
 import { autoLayoutCanvas, type LayoutDirection } from './layout.js';
@@ -104,6 +105,53 @@ export class CanvasStore {
   public getFilePath(workspace?: string): string {
     const clean = sanitizeWorkspaceName(workspace ?? this.activeWorkspace);
     return path.join(this.dataDir, `${clean}.canvas`);
+  }
+
+  public getSettingsPath(): string {
+    return path.join(this.dataDir, 'tabula-settings.json');
+  }
+
+  public getSettings(): TabulaSettings {
+    const defaultProxy =
+      process.env.TABULA_UPSTREAM_PROXY ??
+      process.env.HTTPS_PROXY ??
+      process.env.HTTP_PROXY ??
+      (process.platform === 'win32' ? 'http://127.0.0.1:7890' : '');
+
+    const defaults: TabulaSettings = {
+      searchEngine: 'google',
+      upstreamProxy: defaultProxy === 'none' ? '' : defaultProxy,
+    };
+
+    const filePath = this.getSettingsPath();
+    if (!fs.existsSync(filePath)) {
+      return defaults;
+    }
+
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<TabulaSettings>;
+      return {
+        searchEngine: raw.searchEngine === 'bing' ? 'bing' : 'google',
+        upstreamProxy:
+          typeof raw.upstreamProxy === 'string' ? raw.upstreamProxy.trim() : defaults.upstreamProxy,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  public saveSettings(patch: Partial<TabulaSettings>): TabulaSettings {
+    const merged: TabulaSettings = {
+      ...this.getSettings(),
+      ...(patch.searchEngine ? { searchEngine: patch.searchEngine } : {}),
+      ...(patch.upstreamProxy !== undefined
+        ? { upstreamProxy: patch.upstreamProxy.trim() }
+        : {}),
+    };
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const filePath = this.getSettingsPath();
+    fs.writeFileSync(filePath, JSON.stringify(merged, null, 2), 'utf8');
+    return merged;
   }
 
   public listWorkspaces(): string[] {
