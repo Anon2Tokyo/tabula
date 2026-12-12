@@ -21,8 +21,8 @@ import type { LinkCanvasNode } from '../../../shared/canvas-types.js';
 import { resolveUrlOrSearch } from '../../../shared/url-utils.js';
 import type { TabulaFlowNode } from '../canvas-adapter.js';
 
-const MIN_LIVE_ZOOM = 0.35;
-const VIEWPORT_PADDING = 160;
+const FAR_VIEWPORT_PADDING = 700;
+const HIBERNATE_NODE_THRESHOLD = 12;
 
 export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
   id,
@@ -48,11 +48,13 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
   const title = node.tabula?.title || node.url;
   const bookmarked = callbacks.isBookmarked(node.url);
 
-  const isInViewport = useStore((state) => {
-    const [tx, ty, zoom] = state.transform;
-    if (zoom < MIN_LIVE_ZOOM) {
-      return false;
+  // Never unmount iframe just because user zooms in/out!
+  // Only hibernate far off-screen cards when the canvas has > 12 webpage cards.
+  const shouldKeepLive = useStore((state) => {
+    if (state.nodes.length <= HIBERNATE_NODE_THRESHOLD) {
+      return true;
     }
+    const [tx, ty, zoom] = state.transform;
     const w = width ?? node.width ?? 520;
     const h = height ?? node.height ?? 400;
     const screenLeft = positionAbsoluteX * zoom + tx;
@@ -61,15 +63,15 @@ export const WebPageNode: React.FC<NodeProps<TabulaFlowNode>> = ({
     const screenBottom = screenTop + h * zoom;
 
     return (
-      screenRight >= -VIEWPORT_PADDING &&
-      screenLeft <= state.width + VIEWPORT_PADDING &&
-      screenBottom >= -VIEWPORT_PADDING &&
-      screenTop <= state.height + VIEWPORT_PADDING
+      screenRight >= -FAR_VIEWPORT_PADDING &&
+      screenLeft <= state.width + FAR_VIEWPORT_PADDING &&
+      screenBottom >= -FAR_VIEWPORT_PADDING &&
+      screenTop <= state.height + FAR_VIEWPORT_PADDING
     );
   });
 
   const shouldRenderIframe =
-    mode === 'live' && !frozen && isInViewport && Boolean(callbacks.proxyOrigin);
+    mode === 'live' && !frozen && shouldKeepLive && Boolean(callbacks.proxyOrigin);
 
   const iframeSrc = useMemo(() => {
     if (!callbacks.proxyOrigin) return '';

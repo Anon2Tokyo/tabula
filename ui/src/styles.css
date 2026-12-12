@@ -259,23 +259,51 @@ body,
   box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45);
 }
 
-/* Make React Flow NodeResizer edges and corners easy to grab without clashing with scrollbars */
+/* Invisible borderless resize hit zones (no ugly blue squares) */
 .react-flow__resize-control.line {
-  border-width: 5px !important;
+  border-width: 6px !important;
   border-color: transparent !important;
-}
-
-.react-flow__resize-control.line:hover {
-  border-color: rgba(96, 165, 250, 0.45) !important;
+  background: transparent !important;
 }
 
 .react-flow__resize-control.handle {
-  width: 12px !important;
-  height: 12px !important;
-  border-radius: 4px !important;
-  background: rgba(96, 165, 250, 0.85) !important;
-  border: 2px solid #0f172a !important;
+  width: 14px !important;
+  height: 14px !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  border: none !important;
   z-index: 30 !important;
+}
+
+.tabula-pointer-drag-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  cursor: copy;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.tabula-drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100;
+  max-width: 280px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(24, 24, 27, 0.94);
+  border: 1px solid rgba(96, 165, 250, 0.65);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  color: #f4f4f5;
+  font-size: 12px;
+}
+
+.tabula-drag-ghost-url {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: #93c5fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tabula-reader {

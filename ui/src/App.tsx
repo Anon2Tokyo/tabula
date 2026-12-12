@@ -106,7 +106,7 @@ export const App: React.FC = () => {
 
   const [isInteracting, setIsInteracting] = useState(false);
   const [draggingLink, setDraggingLink] = useState<DraggedLinkPayload | null>(null);
-  const [showDropOverlay, setShowDropOverlay] = useState(false);
+  const [dragGhostPos, setDragGhostPos] = useState<{ x: number; y: number } | null>(null);
 
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<string | null>(null);
@@ -128,8 +128,6 @@ export const App: React.FC = () => {
   const hasLoadedRef = useRef(false);
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
-  const dropHandledRef = useRef(false);
-  const dragOverlayTimerRef = useRef<number | null>(null);
   const hoveredNodeIdRef = useRef<string | null>(null);
   const draggingLinkRef = useRef<DraggedLinkPayload | null>(null);
   const nodesRef = useRef(nodes);
@@ -590,7 +588,41 @@ export const App: React.FC = () => {
         return;
       }
 
+      if (key === 'delete' && !isEditableElement(ev.target) && !omniBar && !modalKind && !showSettings) {
+        const selectedIds = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+        const idsToDelete =
+          selectedIds.length > 0
+            ? selectedIds
+            : hoveredNodeIdRef.current
+              ? [hoveredNodeIdRef.current]
+              : [];
+        if (idsToDelete.length > 0) {
+          ev.preventDefault();
+          const deleteSet = new Set(idsToDelete);
+          const nextNodes = nodesRef.current.filter((n) => !deleteSet.has(n.id));
+          const nextEdges = edgesRef.current.filter(
+            (e) => !deleteSet.has(e.source) && !deleteSet.has(e.target),
+          );
+          if (focusedNodeIdRef.current && deleteSet.has(focusedNodeIdRef.current)) {
+            setFocusedNodeId(null);
+          }
+          setNodes(nextNodes);
+          setEdges(nextEdges);
+          scheduleSave(nextNodes, nextEdges);
+          showToast(
+            idsToDelete.length === 1 ? 'Deleted node' : `Deleted ${idsToDelete.length} nodes`,
+          );
+        }
+        return;
+      }
+
       if (key === 'escape') {
+        if (draggingLinkRef.current) {
+          draggingLinkRef.current = null;
+          setDraggingLink(null);
+          setDragGhostPos(null);
+          return;
+        }
         if (omniBar) {
           setOmniBar(null);
           return;
@@ -665,81 +697,16 @@ export const App: React.FC = () => {
         | undefined;
       if (!msg || typeof msg !== 'object') return;
 
-      if (msg.type === 'TABULA_LINK_DRAG_START' && msg.url) {
+      if (msg.type === 'TABULA_POINTER_DRAG_START' && msg.url) {
         const payload: DraggedLinkPayload = {
           url: msg.url,
           title: msg.title,
           sourceNodeId: msg.sourceNodeId,
           isImage: msg.isImage,
         };
-        dropHandledRef.current = false;
         draggingLinkRef.current = payload;
         setDraggingLink(payload);
-        if (dragOverlayTimerRef.current !== null) {
-          window.clearTimeout(dragOverlayTimerRef.current);
-        }
-        // Activate full-canvas transparent drop overlay shortly after drag starts
-        // so dropping anywhere on the canvas (even over another iframe) hits onDrop.
-        dragOverlayTimerRef.current = window.setTimeout(() => {
-          if (draggingLinkRef.current) {
-            setShowDropOverlay(true);
-          }
-        }, 60);
-        return;
-      }
-
-      if (msg.type === 'TABULA_LINK_DRAG_END') {
-        if (dragOverlayTimerRef.current !== null) {
-          window.clearTimeout(dragOverlayTimerRef.current);
-          dragOverlayTimerRef.current = null;
-        }
-        const endedMsg = msg as {
-          droppedOutside?: boolean;
-          side?: 'left' | 'right';
-          url?: string;
-          title?: string;
-          sourceNodeId?: string;
-        };
-        const fallbackPayload =
-          draggingLinkRef.current ??
-          (endedMsg.url
-            ? {
-                url: endedMsg.url,
-                title: endedMsg.title,
-                sourceNodeId: endedMsg.sourceNodeId,
-              }
-            : null);
-
-        window.setTimeout(() => {
-          setShowDropOverlay(false);
-          setDraggingLink(null);
-          draggingLinkRef.current = null;
-          // Fallback if host webview swallowed the cross-iframe drop event
-          // even though the user clearly dragged the link outside the frame.
-          if (!dropHandledRef.current && endedMsg.droppedOutside && fallbackPayload?.url && app) {
-            void (async () => {
-              try {
-                const res = await app.callServerTool({
-                  name: 'app_open_child_webpage',
-                  arguments: {
-                    url: fallbackPayload.url,
-                    title: fallbackPayload.title,
-                    source_node_id: fallbackPayload.sourceNodeId,
-                    side: endedMsg.side ?? 'right',
-                    workspace_name: workspaceRef.current,
-                  },
-                });
-                const sc = res.structuredContent as { document?: TabulaCanvasDocument } | undefined;
-                if (sc?.document) {
-                  applyDocument(sc.document);
-                  showToast(`Created linked node: ${fallbackPayload.title || fallbackPayload.url}`);
-                }
-              } catch {
-                // Ignore
-              }
-            })();
-          }
-        }, 90);
+        setDragGhostPos(null);
         return;
       }
 
@@ -751,9 +718,15 @@ export const App: React.FC = () => {
           if (active) toggleBookmark(active.url, active.tabula?.title || active.url);
         } else if (msg.action === 'copy-url') {
           void copyNodeUrl(msg.sourceNodeId);
+        } else if (msg.action === 'delete' && msg.sourceNodeId) {
+          callbacks.onDeleteNode(msg.sourceNodeId);
+          showToast('Deleted node');
         } else if (msg.action === 'escape') {
           setOmniBar(null);
           setFocusedNodeId(null);
+          draggingLinkRef.current = null;
+          setDraggingLink(null);
+          setDragGhostPos(null);
         }
         return;
       }
@@ -818,63 +791,21 @@ export const App: React.FC = () => {
     toggleBookmark,
   ]);
 
-  const handleCanvasDragOver = (ev: React.DragEvent) => {
-    ev.preventDefault();
-    if (ev.dataTransfer) {
-      ev.dataTransfer.dropEffect = 'link';
-    }
-  };
-
-  const handleCanvasDrop = async (ev: React.DragEvent) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    dropHandledRef.current = true;
-    if (dragOverlayTimerRef.current !== null) {
-      window.clearTimeout(dragOverlayTimerRef.current);
-      dragOverlayTimerRef.current = null;
-    }
-    setShowDropOverlay(false);
-
-    let payload: DraggedLinkPayload | null = null;
-    try {
-      const rawJson = ev.dataTransfer?.getData('application/x-tabula-link');
-      if (rawJson) {
-        payload = JSON.parse(rawJson) as DraggedLinkPayload;
-      }
-    } catch {
-      // Fall through
-    }
-
-    if (!payload && draggingLinkRef.current) {
-      payload = draggingLinkRef.current;
-    }
-
-    if (!payload) {
-      const uriList =
-        ev.dataTransfer?.getData('text/uri-list') || ev.dataTransfer?.getData('text/plain') || '';
-      const firstLine = uriList
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .find((l) => l && !l.startsWith('#'));
-      if (firstLine && /^https?:\/\//i.test(firstLine)) {
-        payload = { url: firstLine, title: firstLine };
-      }
-    }
-
-    draggingLinkRef.current = null;
-    setDraggingLink(null);
-
-    if (!payload || !payload.url) return;
-
-    const dropPos = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+  const finalizeDraggedLinkAt = async (
+    payload: DraggedLinkPayload,
+    clientX: number,
+    clientY: number,
+  ) => {
+    const dropPos = screenToFlowPosition({ x: clientX, y: clientY });
     const targetX = Math.round(dropPos.x - 260);
     const targetY = Math.round(dropPos.y - 180);
 
     if (payload.sourceNodeId && app) {
-      const sourceNode = nodesRef.current.find((n) => n.id === payload!.sourceNodeId);
-      const sourceCenterX = sourceNode
-        ? sourceNode.position.x + ((sourceNode.measured?.width ?? sourceNode.data.canvasNode.width) / 2)
-        : dropPos.x - 1;
+      const sourceNode = nodesRef.current.find((n) => n.id === payload.sourceNodeId);
+      const sourceWidth = sourceNode
+        ? (sourceNode.measured?.width ?? sourceNode.data.canvasNode.width)
+        : 520;
+      const sourceCenterX = sourceNode ? sourceNode.position.x + sourceWidth / 2 : dropPos.x - 1;
       const side: 'left' | 'right' = dropPos.x < sourceCenterX ? 'left' : 'right';
 
       try {
@@ -902,6 +833,41 @@ export const App: React.FC = () => {
     }
 
     spawnWebpageCard(payload.url, payload.title, { x: dropPos.x, y: dropPos.y });
+  };
+
+  const handleCanvasDragOver = (ev: React.DragEvent) => {
+    ev.preventDefault();
+    if (ev.dataTransfer) {
+      ev.dataTransfer.dropEffect = 'link';
+    }
+  };
+
+  const handleCanvasDrop = async (ev: React.DragEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    const uriList =
+      ev.dataTransfer?.getData('text/uri-list') || ev.dataTransfer?.getData('text/plain') || '';
+    const firstLine = uriList
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith('#'));
+    if (firstLine && /^https?:\/\//i.test(firstLine)) {
+      await finalizeDraggedLinkAt({ url: firstLine, title: firstLine }, ev.clientX, ev.clientY);
+    }
+  };
+
+  const handlePointerOverlayMove = (ev: React.PointerEvent) => {
+    setDragGhostPos({ x: ev.clientX, y: ev.clientY });
+  };
+
+  const handlePointerOverlayUp = async (ev: React.PointerEvent) => {
+    const payload = draggingLinkRef.current;
+    draggingLinkRef.current = null;
+    setDraggingLink(null);
+    setDragGhostPos(null);
+    if (!payload || !payload.url) return;
+    await finalizeDraggedLinkAt(payload, ev.clientX, ev.clientY);
   };
 
   const handleSaveSettings = async (ev: React.FormEvent) => {
@@ -1367,15 +1333,31 @@ export const App: React.FC = () => {
           <MiniMap pannable zoomable />
         </ReactFlow>
 
-        {showDropOverlay && draggingLink && (
+        {draggingLink && (
           <div
-            className="tabula-drop-overlay"
-            onDragOver={handleCanvasDragOver}
-            onDrop={(e) => void handleCanvasDrop(e)}
+            className="tabula-pointer-drag-overlay"
+            onPointerMove={handlePointerOverlayMove}
+            onPointerUp={(e) => void handlePointerOverlayUp(e)}
+            onPointerCancel={() => {
+              draggingLinkRef.current = null;
+              setDraggingLink(null);
+              setDragGhostPos(null);
+            }}
           >
-            <div className="tabula-drag-banner">
-              Drop anywhere on canvas to open "{draggingLink.title || draggingLink.url}" as a linked node
-            </div>
+            {dragGhostPos && (
+              <div
+                className="tabula-drag-ghost"
+                style={{
+                  left: Math.min(window.innerWidth - 290, dragGhostPos.x + 14),
+                  top: Math.min(window.innerHeight - 70, dragGhostPos.y + 14),
+                }}
+              >
+                <div style={{ fontWeight: 600 }}>
+                  + {draggingLink.title || 'New Webpage Node'}
+                </div>
+                <div className="tabula-drag-ghost-url">{draggingLink.url}</div>
+              </div>
+            )}
           </div>
         )}
 

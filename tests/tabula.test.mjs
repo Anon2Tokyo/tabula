@@ -80,7 +80,7 @@ test('Tabula MCP App end-to-end: UI resource, tools, proxy, Readability, and JSO
     assert.equal(proxiedResp.headers.get('content-security-policy'), null);
     const proxiedHtml = await proxiedResp.text();
     assert.ok(proxiedHtml.includes('data-tabula-bridge="1"'));
-    assert.ok(proxiedHtml.includes('TABULA_LINK_DRAG_START'));
+    assert.ok(proxiedHtml.includes('TABULA_POINTER_DRAG_START'));
     assert.ok(proxiedHtml.includes('TABULA_SHORTCUT'));
     assert.ok(proxiedHtml.includes('<base href='));
 

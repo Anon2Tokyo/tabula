@@ -148,6 +148,18 @@ function buildInjectedBridgeScript(
       postToParent({ type: 'TABULA_SHORTCUT', action: 'copy-url', sourceNodeId: SOURCE_NODE_ID });
     } else if (key === 'escape') {
       postToParent({ type: 'TABULA_SHORTCUT', action: 'escape', sourceNodeId: SOURCE_NODE_ID });
+    } else if (key === 'delete') {
+      var ae = document.activeElement;
+      var inEditable =
+        ae &&
+        (ae.tagName === 'INPUT' ||
+          ae.tagName === 'TEXTAREA' ||
+          ae.tagName === 'SELECT' ||
+          ae.isContentEditable);
+      if (!inEditable) {
+        ev.preventDefault();
+        postToParent({ type: 'TABULA_SHORTCUT', action: 'delete', sourceNodeId: SOURCE_NODE_ID });
+      }
     }
   }, true);
 
@@ -167,10 +179,20 @@ function buildInjectedBridgeScript(
     });
   }
 
-  // Native drag-and-drop: drag any link or image out of the webpage onto the canvas to create a linked node
-  var activeDragPayload = null;
+  // Pointer Drag-Out: press & drag any link or image (>14px) to pull it out onto the canvas as a new node.
+  // Works reliably inside nested sandboxed iframes where HTML5 drag/drop is blocked.
+  var pendingDrag = null;
+  var suppressNextClick = false;
 
   document.addEventListener('dragstart', function (ev) {
+    var hit = findLinkOrImage(ev.target);
+    if (hit) {
+      ev.preventDefault();
+    }
+  }, true);
+
+  document.addEventListener('pointerdown', function (ev) {
+    if (ev.button !== 0) return;
     var hit = findLinkOrImage(ev.target);
     if (!hit) return;
     if (hit.href.startsWith('#') || hit.href.startsWith('javascript:')) return;
@@ -182,53 +204,54 @@ function buildInjectedBridgeScript(
         ? (hit.el.alt || 'Image').slice(0, 120)
         : ((hit.el.textContent || '').trim().slice(0, 120) || absUrl);
 
-    var payload = {
+    pendingDrag = {
       url: absUrl,
       title: title,
-      sourceNodeId: SOURCE_NODE_ID,
-      isImage: hit.kind === 'image'
+      isImage: hit.kind === 'image',
+      startX: ev.clientX,
+      startY: ev.clientY,
+      triggered: false
     };
-    activeDragPayload = payload;
-
-    try {
-      if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = 'copyLink';
-        ev.dataTransfer.setData('application/x-tabula-link', JSON.stringify(payload));
-        ev.dataTransfer.setData('text/uri-list', absUrl);
-        ev.dataTransfer.setData('text/plain', absUrl);
-      }
-    } catch (_) {}
-
-    postToParent({
-      type: 'TABULA_LINK_DRAG_START',
-      sourceNodeId: SOURCE_NODE_ID,
-      url: absUrl,
-      title: title,
-      isImage: hit.kind === 'image'
-    });
   }, true);
 
-  document.addEventListener('dragend', function (ev) {
-    var droppedOutside =
-      ev.clientX <= 0 ||
-      ev.clientX >= window.innerWidth ||
-      ev.clientY <= 0 ||
-      ev.clientY >= window.innerHeight;
-    var side = ev.clientX < window.innerWidth * 0.45 ? 'left' : 'right';
-    postToParent({
-      type: 'TABULA_LINK_DRAG_END',
-      sourceNodeId: SOURCE_NODE_ID,
-      droppedOutside: droppedOutside,
-      side: side,
-      url: activeDragPayload ? activeDragPayload.url : undefined,
-      title: activeDragPayload ? activeDragPayload.title : undefined,
-      isImage: activeDragPayload ? activeDragPayload.isImage : false
-    });
-    activeDragPayload = null;
+  document.addEventListener('pointermove', function (ev) {
+    if (!pendingDrag || pendingDrag.triggered) return;
+    if ((ev.buttons & 1) === 0) {
+      pendingDrag = null;
+      return;
+    }
+    var dist = Math.hypot(ev.clientX - pendingDrag.startX, ev.clientY - pendingDrag.startY);
+    if (dist >= 14) {
+      pendingDrag.triggered = true;
+      suppressNextClick = true;
+      try { window.getSelection && window.getSelection().removeAllRanges(); } catch (_) {}
+      postToParent({
+        type: 'TABULA_POINTER_DRAG_START',
+        sourceNodeId: SOURCE_NODE_ID,
+        url: pendingDrag.url,
+        title: pendingDrag.title,
+        isImage: pendingDrag.isImage
+      });
+      setTimeout(function () { suppressNextClick = false; }, 400);
+    }
+  }, true);
+
+  document.addEventListener('pointerup', function () {
+    pendingDrag = null;
+  }, true);
+
+  document.addEventListener('pointercancel', function () {
+    pendingDrag = null;
   }, true);
 
   // Normal click stays inside this frame; only Alt/Option+Click or middle-click spawns a new node
   document.addEventListener('click', function (ev) {
+    if (suppressNextClick) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressNextClick = false;
+      return;
+    }
     var target = ev.target;
     while (target && target.tagName !== 'A') {
       target = target.parentElement;
