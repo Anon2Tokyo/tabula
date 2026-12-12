@@ -264,26 +264,26 @@ function buildInjectedBridgeScript(
     }
   }, true);
 
-  window.addEventListener('pointerup', function (ev) {
+  function emitDragDrop(clientX, clientY) {
     if (!pendingDrag) return;
     var drag = pendingDrag;
     pendingDrag = null;
 
     if (drag.triggered) {
-      var dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);
+      var dist = Math.hypot(clientX - drag.startX, clientY - drag.startY);
       var outside =
-        ev.clientX < 0 ||
-        ev.clientX > window.innerWidth ||
-        ev.clientY < 0 ||
-        ev.clientY > window.innerHeight;
+        clientX < 0 ||
+        clientX > window.innerWidth ||
+        clientY < 0 ||
+        clientY > window.innerHeight;
       postToParent({
         type: 'TABULA_POINTER_DRAG_DROP',
         sourceNodeId: SOURCE_NODE_ID,
         url: drag.url,
         title: drag.title,
         isImage: drag.isImage,
-        relX: ev.clientX,
-        relY: ev.clientY,
+        relX: clientX,
+        relY: clientY,
         iframeW: window.innerWidth,
         iframeH: window.innerHeight,
         outside: outside,
@@ -291,6 +291,14 @@ function buildInjectedBridgeScript(
       });
       setTimeout(function () { suppressNextClick = false; }, 350);
     }
+  }
+
+  window.addEventListener('pointerup', function (ev) {
+    emitDragDrop(ev.clientX, ev.clientY);
+  }, true);
+
+  window.addEventListener('mouseup', function (ev) {
+    emitDragDrop(ev.clientX, ev.clientY);
   }, true);
 
   window.addEventListener('pointercancel', function () {

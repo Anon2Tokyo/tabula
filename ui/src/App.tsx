@@ -741,7 +741,6 @@ export const App: React.FC = () => {
         pointerDropHandledRef.current = false;
         draggingLinkRef.current = payload;
         setDraggingLink(payload);
-        setIsInteracting(true);
         const screenPos = mapIframeRelToScreen(
           msg.sourceNodeId,
           msg.relX,
@@ -956,16 +955,11 @@ export const App: React.FC = () => {
     }
   };
 
-  // Seamless cross-border handoff: once pointer leaves the iframe border into the parent canvas,
-  // parent window takes over pointermove & pointerup smoothly across the entire canvas!
+  // Seamless cross-border handoff + guaranteed drop completion (pointerup, mouseup, or buttons===0)
   useEffect(() => {
     if (!draggingLink) return;
 
-    const onParentPointerMove = (ev: PointerEvent) => {
-      setDragGhostPos({ x: ev.clientX, y: ev.clientY });
-    };
-
-    const onParentPointerUp = (ev: PointerEvent) => {
+    const completeDrop = (clientX: number, clientY: number) => {
       if (pointerDropHandledRef.current) return;
       const payload = draggingLinkRef.current;
       if (!payload || !payload.url) return;
@@ -973,15 +967,29 @@ export const App: React.FC = () => {
       draggingLinkRef.current = null;
       setDraggingLink(null);
       setDragGhostPos(null);
-      setIsInteracting(false);
-      void finalizeDraggedLinkAt(payload, ev.clientX, ev.clientY);
+      void finalizeDraggedLinkAt(payload, clientX, clientY);
+    };
+
+    const onParentPointerMove = (ev: PointerEvent | MouseEvent) => {
+      setDragGhostPos({ x: ev.clientX, y: ev.clientY });
+      if ((ev.buttons & 1) === 0) {
+        completeDrop(ev.clientX, ev.clientY);
+      }
+    };
+
+    const onParentPointerUp = (ev: PointerEvent | MouseEvent) => {
+      completeDrop(ev.clientX, ev.clientY);
     };
 
     window.addEventListener('pointermove', onParentPointerMove, true);
+    window.addEventListener('mousemove', onParentPointerMove, true);
     window.addEventListener('pointerup', onParentPointerUp, true);
+    window.addEventListener('mouseup', onParentPointerUp, true);
     return () => {
       window.removeEventListener('pointermove', onParentPointerMove, true);
+      window.removeEventListener('mousemove', onParentPointerMove, true);
       window.removeEventListener('pointerup', onParentPointerUp, true);
+      window.removeEventListener('mouseup', onParentPointerUp, true);
     };
   }, [draggingLink]);
 
@@ -1300,7 +1308,7 @@ export const App: React.FC = () => {
         <div className="tabula-toolbar-group">
           <span className="tabula-brand">
             <Sparkles size={15} color="#60a5fa" />
-            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.6</span>
+            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.7</span>
           </span>
 
           <select
