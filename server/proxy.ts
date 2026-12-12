@@ -241,11 +241,6 @@ function buildInjectedBridgeScript(
       pendingDrag.triggered = true;
       suppressNextClick = true;
       try { window.getSelection && window.getSelection().removeAllRanges(); } catch (_) {}
-      try {
-        if (pendingDrag.captureEl && pendingDrag.captureEl.setPointerCapture) {
-          pendingDrag.captureEl.setPointerCapture(pendingDrag.pointerId);
-        }
-      } catch (_) {}
       postToParent({
         type: 'TABULA_POINTER_DRAG_START',
         sourceNodeId: SOURCE_NODE_ID,
@@ -273,11 +268,6 @@ function buildInjectedBridgeScript(
     if (!pendingDrag) return;
     var drag = pendingDrag;
     pendingDrag = null;
-    try {
-      if (drag.captureEl && drag.captureEl.releasePointerCapture) {
-        drag.captureEl.releasePointerCapture(drag.pointerId);
-      }
-    } catch (_) {}
 
     if (drag.triggered) {
       var dist = Math.hypot(ev.clientX - drag.startX, ev.clientY - drag.startY);

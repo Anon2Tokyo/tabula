@@ -128,6 +128,7 @@ export const App: React.FC = () => {
   const hasLoadedRef = useRef(false);
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
+  const pointerDropHandledRef = useRef(false);
   const hoveredNodeIdRef = useRef<string | null>(null);
   const draggingLinkRef = useRef<DraggedLinkPayload | null>(null);
   const nodesRef = useRef(nodes);
@@ -737,8 +738,10 @@ export const App: React.FC = () => {
           sourceNodeId: msg.sourceNodeId,
           isImage: msg.isImage,
         };
+        pointerDropHandledRef.current = false;
         draggingLinkRef.current = payload;
         setDraggingLink(payload);
+        setIsInteracting(true);
         const screenPos = mapIframeRelToScreen(
           msg.sourceNodeId,
           msg.relX,
@@ -766,10 +769,13 @@ export const App: React.FC = () => {
         draggingLinkRef.current = null;
         setDraggingLink(null);
         setDragGhostPos(null);
+        setIsInteracting(false);
         return;
       }
 
       if (msg.type === 'TABULA_POINTER_DRAG_DROP' && msg.url) {
+        if (pointerDropHandledRef.current) return;
+        pointerDropHandledRef.current = true;
         const payload: DraggedLinkPayload = {
           url: msg.url,
           title: msg.title,
@@ -779,6 +785,7 @@ export const App: React.FC = () => {
         draggingLinkRef.current = null;
         setDraggingLink(null);
         setDragGhostPos(null);
+        setIsInteracting(false);
 
         // Create the node when dragged outside the frame OR dragged >= 60px intentionally
         if (msg.outside || (msg.dist ?? 0) >= 60) {
@@ -948,6 +955,35 @@ export const App: React.FC = () => {
       ev.dataTransfer.dropEffect = 'link';
     }
   };
+
+  // Seamless cross-border handoff: once pointer leaves the iframe border into the parent canvas,
+  // parent window takes over pointermove & pointerup smoothly across the entire canvas!
+  useEffect(() => {
+    if (!draggingLink) return;
+
+    const onParentPointerMove = (ev: PointerEvent) => {
+      setDragGhostPos({ x: ev.clientX, y: ev.clientY });
+    };
+
+    const onParentPointerUp = (ev: PointerEvent) => {
+      if (pointerDropHandledRef.current) return;
+      const payload = draggingLinkRef.current;
+      if (!payload || !payload.url) return;
+      pointerDropHandledRef.current = true;
+      draggingLinkRef.current = null;
+      setDraggingLink(null);
+      setDragGhostPos(null);
+      setIsInteracting(false);
+      void finalizeDraggedLinkAt(payload, ev.clientX, ev.clientY);
+    };
+
+    window.addEventListener('pointermove', onParentPointerMove, true);
+    window.addEventListener('pointerup', onParentPointerUp, true);
+    return () => {
+      window.removeEventListener('pointermove', onParentPointerMove, true);
+      window.removeEventListener('pointerup', onParentPointerUp, true);
+    };
+  }, [draggingLink]);
 
   const handleCanvasDrop = async (ev: React.DragEvent) => {
     ev.preventDefault();
@@ -1264,7 +1300,7 @@ export const App: React.FC = () => {
         <div className="tabula-toolbar-group">
           <span className="tabula-brand">
             <Sparkles size={15} color="#60a5fa" />
-            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.5</span>
+            Tabula <span style={{ fontSize: 10, opacity: 0.6, fontWeight: 500 }}>v0.1.6</span>
           </span>
 
           <select
