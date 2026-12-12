@@ -168,6 +168,8 @@ function buildInjectedBridgeScript(
   }
 
   // Native drag-and-drop: drag any link or image out of the webpage onto the canvas to create a linked node
+  var activeDragPayload = null;
+
   document.addEventListener('dragstart', function (ev) {
     var hit = findLinkOrImage(ev.target);
     if (!hit) return;
@@ -186,6 +188,7 @@ function buildInjectedBridgeScript(
       sourceNodeId: SOURCE_NODE_ID,
       isImage: hit.kind === 'image'
     };
+    activeDragPayload = payload;
 
     try {
       if (ev.dataTransfer) {
@@ -205,8 +208,23 @@ function buildInjectedBridgeScript(
     });
   }, true);
 
-  document.addEventListener('dragend', function () {
-    postToParent({ type: 'TABULA_LINK_DRAG_END', sourceNodeId: SOURCE_NODE_ID });
+  document.addEventListener('dragend', function (ev) {
+    var droppedOutside =
+      ev.clientX <= 0 ||
+      ev.clientX >= window.innerWidth ||
+      ev.clientY <= 0 ||
+      ev.clientY >= window.innerHeight;
+    var side = ev.clientX < window.innerWidth * 0.45 ? 'left' : 'right';
+    postToParent({
+      type: 'TABULA_LINK_DRAG_END',
+      sourceNodeId: SOURCE_NODE_ID,
+      droppedOutside: droppedOutside,
+      side: side,
+      url: activeDragPayload ? activeDragPayload.url : undefined,
+      title: activeDragPayload ? activeDragPayload.title : undefined,
+      isImage: activeDragPayload ? activeDragPayload.isImage : false
+    });
+    activeDragPayload = null;
   }, true);
 
   // Normal click stays inside this frame; only Alt/Option+Click or middle-click spawns a new node
@@ -618,6 +636,48 @@ export class LocalProxyServer {
 
         if (contentType.toLowerCase().includes('text/html')) {
           const rawHtml = await upstream.text();
+
+          // Detect Google Search JS anti-bot gate which cannot run inside a proxied iframe.
+          const isGoogleGate =
+            /(?:^|\.)google\.[a-z.]+$/i.test(parsed.hostname) &&
+            parsed.pathname.startsWith('/search') &&
+            (rawHtml.includes('/httpservice/retry/enablejs') ||
+              rawHtml.includes('google.com/sorry'));
+
+          if (isGoogleGate) {
+            const q = parsed.searchParams.get('q') || '';
+            const bingUrl = `https://www.bing.com/search?q=${encodeURIComponent(q)}`;
+            const bingProxied = `${this.origin}/proxy?url=${encodeURIComponent(bingUrl)}&nodeId=${encodeURIComponent(nodeId)}`;
+            res.writeHead(200, {
+              'content-type': 'text/html; charset=utf-8',
+              'cache-control': 'no-store',
+            });
+            res.end(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { font-family: system-ui, sans-serif; padding: 22px; background: #14161c; color: #e4e4e7; margin: 0; }
+      h3 { margin: 0 0 8px; font-size: 15px; color: #93c5fd; }
+      p { margin: 0 0 12px; font-size: 12.5px; color: #a1a1aa; line-height: 1.6; }
+      .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+      a { display: inline-block; padding: 7px 12px; border-radius: 7px; font-size: 12px; font-weight: 600; text-decoration: none; }
+      .primary { background: #2563eb; color: #fff; }
+      .secondary { background: #27272a; color: #e4e4e7; border: 1px solid #3f3f46; }
+    </style>
+  </head>
+  <body>
+    <h3>Google Search requires a standalone browser</h3>
+    <p>Google blocks embedded iframe/proxy requests with an anti-bot JS gate, even when your proxy is connected. Use <strong>Bing (Edge)</strong> for full interactive search inside the canvas, or open this Google query in your external browser.</p>
+    <div class="actions">
+      <a class="primary" href="${escapeHtmlAttr(bingProxied)}">Search "${escapeHtmlAttr(q)}" on Bing (In-Canvas)</a>
+      <a class="secondary" href="${escapeHtmlAttr(parsed.toString())}" target="_blank" rel="noreferrer">Open Google Externally</a>
+    </div>
+  </body>
+</html>`);
+            return;
+          }
+
           const rewritten = rewriteHtmlForIframe(rawHtml, finalUrl, this.origin, nodeId);
           outHeaders['content-type'] = 'text/html; charset=utf-8';
           outHeaders['cache-control'] = 'no-store';

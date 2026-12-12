@@ -119,7 +119,7 @@ export class CanvasStore {
       (process.platform === 'win32' ? 'http://127.0.0.1:7890' : '');
 
     const defaults: TabulaSettings = {
-      searchEngine: 'google',
+      searchEngine: 'bing',
       upstreamProxy: defaultProxy === 'none' ? '' : defaultProxy,
     };
 
@@ -131,7 +131,7 @@ export class CanvasStore {
     try {
       const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<TabulaSettings>;
       return {
-        searchEngine: raw.searchEngine === 'bing' ? 'bing' : 'google',
+        searchEngine: raw.searchEngine === 'google' ? 'google' : 'bing',
         upstreamProxy:
           typeof raw.upstreamProxy === 'string' ? raw.upstreamProxy.trim() : defaults.upstreamProxy,
       };

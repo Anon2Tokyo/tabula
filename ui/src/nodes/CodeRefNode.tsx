@@ -21,11 +21,18 @@ export const CodeRefNode: React.FC<NodeProps<TabulaFlowNode>> = ({
       <NodeResizer
         minWidth={280}
         minHeight={160}
-        isVisible={selected}
+        isVisible={true}
         onResizeStart={() => callbacks.onSetInteracting(true)}
-        onResizeEnd={() => callbacks.onSetInteracting(false)}
-        lineStyle={{ borderColor: '#10b981' }}
-        handleStyle={{ width: 10, height: 10, background: '#10b981', borderRadius: 3 }}
+        onResizeEnd={(_ev, params) => {
+          callbacks.onSetInteracting(false);
+          callbacks.onUpdateNode(id, (prev) => ({
+            ...prev,
+            x: Math.round(params.x),
+            y: Math.round(params.y),
+            width: Math.round(params.width),
+            height: Math.round(params.height),
+          }));
+        }}
       />
       <Handle id="left-target" type="target" position={Position.Left} />
       <Handle id="left-source" type="source" position={Position.Left} />

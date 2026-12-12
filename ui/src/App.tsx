@@ -97,15 +97,16 @@ export const App: React.FC = () => {
   const [showBookmarks, setShowBookmarks] = useState(false);
   const [proxyOrigin, setProxyOrigin] = useState('');
   const [settings, setSettings] = useState<TabulaSettings>({
-    searchEngine: 'google',
+    searchEngine: 'bing',
     upstreamProxy: 'http://127.0.0.1:7890',
   });
   const [showSettings, setShowSettings] = useState(false);
-  const [settingsEngineDraft, setSettingsEngineDraft] = useState<SearchEngineId>('google');
+  const [settingsEngineDraft, setSettingsEngineDraft] = useState<SearchEngineId>('bing');
   const [settingsProxyDraft, setSettingsProxyDraft] = useState('http://127.0.0.1:7890');
 
   const [isInteracting, setIsInteracting] = useState(false);
   const [draggingLink, setDraggingLink] = useState<DraggedLinkPayload | null>(null);
+  const [showDropOverlay, setShowDropOverlay] = useState(false);
 
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState<string | null>(null);
@@ -124,8 +125,11 @@ export const App: React.FC = () => {
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   const { fitView, screenToFlowPosition } = useReactFlow();
+  const hasLoadedRef = useRef(false);
   const lastVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
+  const dropHandledRef = useRef(false);
+  const dragOverlayTimerRef = useRef<number | null>(null);
   const hoveredNodeIdRef = useRef<string | null>(null);
   const draggingLinkRef = useRef<DraggedLinkPayload | null>(null);
   const nodesRef = useRef(nodes);
@@ -178,7 +182,7 @@ export const App: React.FC = () => {
       nextEdges?: Edge[],
       nextBookmarks?: TabulaBookmark[],
     ) => {
-      if (!app) return;
+      if (!app || !hasLoadedRef.current) return;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
@@ -486,6 +490,7 @@ export const App: React.FC = () => {
   );
 
   applySnapshotRef.current = (snapshot: CanvasSnapshotPayload) => {
+    hasLoadedRef.current = true;
     setWorkspace(snapshot.workspace);
     setWorkspaces(snapshot.workspaces);
     setProxyOrigin(snapshot.proxyOrigin);
@@ -667,14 +672,74 @@ export const App: React.FC = () => {
           sourceNodeId: msg.sourceNodeId,
           isImage: msg.isImage,
         };
+        dropHandledRef.current = false;
         draggingLinkRef.current = payload;
         setDraggingLink(payload);
+        if (dragOverlayTimerRef.current !== null) {
+          window.clearTimeout(dragOverlayTimerRef.current);
+        }
+        // Activate full-canvas transparent drop overlay shortly after drag starts
+        // so dropping anywhere on the canvas (even over another iframe) hits onDrop.
+        dragOverlayTimerRef.current = window.setTimeout(() => {
+          if (draggingLinkRef.current) {
+            setShowDropOverlay(true);
+          }
+        }, 60);
         return;
       }
 
       if (msg.type === 'TABULA_LINK_DRAG_END') {
-        draggingLinkRef.current = null;
-        setDraggingLink(null);
+        if (dragOverlayTimerRef.current !== null) {
+          window.clearTimeout(dragOverlayTimerRef.current);
+          dragOverlayTimerRef.current = null;
+        }
+        const endedMsg = msg as {
+          droppedOutside?: boolean;
+          side?: 'left' | 'right';
+          url?: string;
+          title?: string;
+          sourceNodeId?: string;
+        };
+        const fallbackPayload =
+          draggingLinkRef.current ??
+          (endedMsg.url
+            ? {
+                url: endedMsg.url,
+                title: endedMsg.title,
+                sourceNodeId: endedMsg.sourceNodeId,
+              }
+            : null);
+
+        window.setTimeout(() => {
+          setShowDropOverlay(false);
+          setDraggingLink(null);
+          draggingLinkRef.current = null;
+          // Fallback if host webview swallowed the cross-iframe drop event
+          // even though the user clearly dragged the link outside the frame.
+          if (!dropHandledRef.current && endedMsg.droppedOutside && fallbackPayload?.url && app) {
+            void (async () => {
+              try {
+                const res = await app.callServerTool({
+                  name: 'app_open_child_webpage',
+                  arguments: {
+                    url: fallbackPayload.url,
+                    title: fallbackPayload.title,
+                    source_node_id: fallbackPayload.sourceNodeId,
+                    side: endedMsg.side ?? 'right',
+                    workspace_name: workspaceRef.current,
+                  },
+                });
+                const sc = res.structuredContent as { document?: TabulaCanvasDocument } | undefined;
+                if (sc?.document) {
+                  applyDocument(sc.document);
+                  showToast(`Created linked node: ${fallbackPayload.title || fallbackPayload.url}`);
+                }
+              } catch {
+                // Ignore
+              }
+            })();
+          }
+        }, 90);
         return;
       }
 
@@ -762,6 +827,13 @@ export const App: React.FC = () => {
 
   const handleCanvasDrop = async (ev: React.DragEvent) => {
     ev.preventDefault();
+    ev.stopPropagation();
+    dropHandledRef.current = true;
+    if (dragOverlayTimerRef.current !== null) {
+      window.clearTimeout(dragOverlayTimerRef.current);
+      dragOverlayTimerRef.current = null;
+    }
+    setShowDropOverlay(false);
 
     let payload: DraggedLinkPayload | null = null;
     try {
@@ -1272,9 +1344,7 @@ export const App: React.FC = () => {
             const hasPersistentChange = changes.some(
               (c) =>
                 (c.type === 'position' && c.dragging === false) ||
-                (c.type === 'dimensions' && c.resizing === false) ||
-                c.type === 'remove' ||
-                c.type === 'select',
+                c.type === 'remove',
             );
             if (hasPersistentChange) {
               scheduleSave();
@@ -1290,16 +1360,22 @@ export const App: React.FC = () => {
           minZoom={0.15}
           maxZoom={2}
           fitView
-          deleteKeyCode={['Backspace', 'Delete']}
+          deleteKeyCode={['Delete']}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#334155" />
           <Controls />
           <MiniMap pannable zoomable />
         </ReactFlow>
 
-        {draggingLink && (
-          <div className="tabula-drag-banner">
-            Drop anywhere on canvas to open "{draggingLink.title || draggingLink.url}" as a linked node
+        {showDropOverlay && draggingLink && (
+          <div
+            className="tabula-drop-overlay"
+            onDragOver={handleCanvasDragOver}
+            onDrop={(e) => void handleCanvasDrop(e)}
+          >
+            <div className="tabula-drag-banner">
+              Drop anywhere on canvas to open "{draggingLink.title || draggingLink.url}" as a linked node
+            </div>
           </div>
         )}
 
