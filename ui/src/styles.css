@@ -1,0 +1,360 @@
+:root {
+  --tabula-bg: var(--color-background-primary, #111216);
+  --tabula-surface: var(--color-background-secondary, #1b1d24);
+  --tabula-surface-elevated: var(--color-background-tertiary, #242731);
+  --tabula-text: var(--color-text-primary, #f3f4f6);
+  --tabula-text-muted: var(--color-text-secondary, #9ca3af);
+  --tabula-border: var(--color-border-primary, rgba(255, 255, 255, 0.12));
+  --tabula-accent: #3b82f6;
+  --tabula-accent-soft: rgba(59, 130, 246, 0.16);
+  --tabula-font: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--tabula-bg);
+  color: var(--tabula-text);
+  font-family: var(--tabula-font);
+  font-size: 13px;
+}
+
+.tabula-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.tabula-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--tabula-surface);
+  border-bottom: 1px solid var(--tabula-border);
+  z-index: 20;
+  flex-wrap: wrap;
+}
+
+.tabula-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tabula-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin-right: 4px;
+}
+
+.tabula-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--tabula-border);
+  background: var(--tabula-surface-elevated);
+  color: var(--tabula-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.tabula-btn:hover {
+  border-color: rgba(96, 165, 250, 0.65);
+}
+
+.tabula-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tabula-btn-primary {
+  background: var(--tabula-accent);
+  border-color: var(--tabula-accent);
+  color: #ffffff;
+}
+
+.tabula-btn-primary:hover {
+  background: #2563eb;
+}
+
+.tabula-select,
+.tabula-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--tabula-border);
+  background: var(--tabula-bg);
+  color: var(--tabula-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.tabula-select:focus,
+.tabula-input:focus {
+  border-color: var(--tabula-accent);
+}
+
+.tabula-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--tabula-surface-elevated);
+  border: 1px solid var(--tabula-border);
+  color: var(--tabula-text-muted);
+  font-size: 11px;
+}
+
+.tabula-canvas-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.tabula-node-card {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--tabula-surface);
+  border: 1px solid var(--tabula-border);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.tabula-node-card.selected {
+  border-color: var(--tabula-accent);
+  box-shadow: 0 0 0 2px var(--tabula-accent-soft), 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.tabula-node-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--tabula-surface-elevated);
+  border-bottom: 1px solid var(--tabula-border);
+  min-height: 34px;
+}
+
+.tabula-node-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tabula-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--tabula-text-muted);
+  cursor: pointer;
+}
+
+.tabula-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--tabula-text);
+}
+
+.tabula-icon-btn.active {
+  background: var(--tabula-accent-soft);
+  color: #60a5fa;
+}
+
+.tabula-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--tabula-border);
+  background: var(--tabula-bg);
+}
+
+.tabula-url-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--tabula-text-muted);
+  font-size: 11px;
+  outline: none;
+}
+
+.tabula-url-input:focus {
+  color: var(--tabula-text);
+}
+
+.tabula-node-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--tabula-bg);
+}
+
+.tabula-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+
+.tabula-reader {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--tabula-text);
+}
+
+.tabula-reader h1,
+.tabula-reader h2,
+.tabula-reader h3 {
+  margin: 0.7em 0 0.35em;
+  line-height: 1.3;
+}
+
+.tabula-reader pre {
+  background: var(--tabula-surface-elevated);
+  padding: 8px 10px;
+  border-radius: 6px;
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.tabula-reader code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.tabula-hibernated {
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(160deg, var(--tabula-surface) 0%, var(--tabula-bg) 100%);
+}
+
+.tabula-hibernated-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tabula-text-muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+}
+
+.tabula-note-textarea {
+  width: 100%;
+  height: 100%;
+  border: none;
+  resize: none;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--tabula-text);
+  font-family: var(--tabula-font);
+  font-size: 12.5px;
+  line-height: 1.55;
+  outline: none;
+}
+
+.tabula-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #e2e8f0;
+  background: #0d1117;
+}
+
+.tabula-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+}
+
+.tabula-modal {
+  width: min(440px, calc(100% - 32px));
+  background: var(--tabula-surface);
+  border: 1px solid var(--tabula-border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+}
+
+.tabula-toast {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--tabula-surface-elevated);
+  border: 1px solid var(--tabula-border);
+  color: var(--tabula-text);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  z-index: 40;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.react-flow__controls button {
+  background: var(--tabula-surface);
+  border-bottom: 1px solid var(--tabula-border);
+  color: var(--tabula-text);
+}
+
+.react-flow__minimap {
+  background: var(--tabula-surface);
+  border: 1px solid var(--tabula-border);
+  border-radius: 8px;
+}

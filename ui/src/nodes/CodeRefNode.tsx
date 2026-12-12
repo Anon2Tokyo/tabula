@@ -1,0 +1,77 @@
+import React from 'react';
+import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
+import { Code2, ExternalLink, Trash2 } from 'lucide-react';
+import type { FileCanvasNode } from '../../../shared/canvas-types.js';
+import type { TabulaFlowNode } from '../canvas-adapter.js';
+
+export const CodeRefNode: React.FC<NodeProps<TabulaFlowNode>> = ({
+  id,
+  data,
+  selected,
+}) => {
+  const node = data.canvasNode as FileCanvasNode;
+  const { callbacks } = data;
+  const title = node.tabula?.title || node.file;
+
+  return (
+    <div
+      className={`tabula-node-card ${selected ? 'selected' : ''}`}
+      style={{ borderTop: '3px solid #10b981' }}
+    >
+      <NodeResizer
+        minWidth={280}
+        minHeight={160}
+        isVisible={selected}
+        lineStyle={{ borderColor: '#10b981' }}
+        handleStyle={{ width: 8, height: 8, background: '#10b981' }}
+      />
+      <Handle type="target" position={Position.Left} />
+      <Handle type="source" position={Position.Right} />
+
+      <div className="tabula-node-header">
+        <Code2 size={14} color="#34d399" />
+        <span className="tabula-node-title" title={`${node.file}${node.subpath || ''}`}>
+          {title}
+          {node.subpath ? ` ${node.subpath}` : ''}
+        </span>
+        <button
+          type="button"
+          className="tabula-icon-btn"
+          title="Open file in host IDE (or copy path)"
+          onClick={() => callbacks.onOpenLocalFile(node.file, node.subpath)}
+        >
+          <ExternalLink size={13} />
+        </button>
+        <button
+          type="button"
+          className="tabula-icon-btn"
+          title="Delete code reference"
+          onClick={() => callbacks.onDeleteNode(id)}
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+
+      <div className="tabula-url-bar">
+        <span
+          style={{
+            fontSize: 11,
+            color: 'var(--tabula-text-muted)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {node.file}
+          {node.subpath || ''}
+        </span>
+      </div>
+
+      <div className="tabula-node-body nodrag nowheel">
+        <pre className="tabula-code-pre">
+          <code>{node.tabula?.snippet || '// Click the open button to view this file in the IDE.'}</code>
+        </pre>
+      </div>
+    </div>
+  );
+};

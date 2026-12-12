@@ -1,0 +1,51 @@
+{
+  "name": "tabula-mcp",
+  "version": "0.1.0",
+  "description": "Tabula — Spatial infinite-canvas browser & visual Agent context bus built as a cross-client MCP App (SEP-1865).",
+  "type": "module",
+  "bin": {
+    "tabula-mcp": "./dist/server.mjs"
+  },
+  "files": [
+    "dist",
+    "plugin.json",
+    "mcp_config.json",
+    "assets",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "npm run build:ui && npm run build:server",
+    "build:ui": "node scripts/build-ui.mjs",
+    "build:server": "node scripts/build-server.mjs",
+    "dev:ui": "vite --config ui/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "install:antigravity": "node scripts/install-antigravity.mjs"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^1.1.4",
+    "@modelcontextprotocol/ext-apps": "^1.0.1",
+    "@modelcontextprotocol/sdk": "^1.25.2",
+    "@mozilla/readability": "^0.6.0",
+    "@xyflow/react": "^12.6.0",
+    "linkedom": "^0.18.9",
+    "lucide-react": "^0.475.0",
+    "marked": "^15.0.7",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "turndown": "^7.2.0",
+    "undici": "^7.3.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/turndown": "^5.0.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vite-plugin-singlefile": "^2.2.0"
+  }
+}

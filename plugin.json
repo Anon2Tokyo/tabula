@@ -1,0 +1,18 @@
+{
+  "name": "tabula",
+  "displayName": "Tabula",
+  "version": "0.1.0",
+  "description": "Spatial infinite-canvas browser & visual Agent context bus (MCP App). Browse live web pages, notes, and code refs on a JSON Canvas 1.0 board with local proxy, Readability reader mode, and two-way Agent sync.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Anon2Tokyo",
+    "url": "https://github.com/Anon2Tokyo"
+  },
+  "homepage": "https://github.com/Anon2Tokyo/tabula",
+  "repository": "https://github.com/Anon2Tokyo/tabula",
+  "suggestedPrompts": [
+    "Open the Tabula canvas browser",
+    "Research Kafka vs RocketMQ transactional messages and lay out the core docs and comparison notes on Tabula",
+    "Read the selected nodes on my Tabula canvas and summarize the architectural trade-offs"
+  ]
+}
